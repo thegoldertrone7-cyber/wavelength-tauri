@@ -165,7 +165,7 @@ function rememberSearch(q) {
 }
 
 /* ═════════ state ═════════ */
-const DEF = { playlists: [], liked: [], history: [], overrides: {}, lyricsCustom: {}, listening: { v: 1, devices: {} }, settings: { theme: 'dark', style: 'nothing', accent: null, viz: true, vizStyle: 'matrix', vizSize: 'md', vizSizePrev: 'md', lockVisualizer: true, autoplay: true, gapless: true, resume: true, motion: 'system', readSize: 'default', contrast: false, sleepUntil: 0, quality: 192, streamQuality: 'best', volume: 0.8, volStep: 5, smartVolume: false, noAi: false, blockedArtists: [], skipCredits: false, skipIntro: 'off', skipOutro: 'off', skipBreaks: 'off', skipSure: 'balanced', skipCrowd: true, skipSilence: true, skipMemory: {}, scrollbar: 'pill', navPos: 'left', dockPos: 'bottom', contentWidth: 'full', dotBg: false, dotOpacity: 22, dotScale: 22, customCss: '', netMode: 'auto', autoUpdate: true, updCheckedAt: 0, shuffleSmart: true, stayInList: true, syncOnOpen: false, syncDaily: false, syncControl: false, syncLast: 0, lockLayout: 'art', lockTheme: 'accent', lockControls: true, lockHide: 9, lockHint: true, pinned: [], perf: 'auto', realViz: false, off: [], setupDone: false, vizHidden: [], discord: false, discordId: '', lyrics: true, headphonesPause: true, plSort: 'added', plView: 'list', swipeRows: true, speed: 1, npVideo: false, npVideoBig: false, plSafe: false, backupStreams: false } };
+const DEF = { playlists: [], liked: [], history: [], overrides: {}, lyricsCustom: {}, listening: { v: 1, devices: {} }, settings: { theme: 'dark', style: 'nothing', accent: null, viz: true, vizStyle: 'matrix', vizSize: 'md', vizSizePrev: 'md', lockVisualizer: true, autoplay: true, gapless: true, resume: true, motion: 'system', readSize: 'default', contrast: false, sleepUntil: 0, quality: 192, streamQuality: 'best', volume: 0.8, volStep: 5, smartVolume: false, noAi: false, blockedArtists: [], skipCredits: false, skipIntro: 'off', skipOutro: 'off', skipBreaks: 'off', skipSure: 'balanced', skipCrowd: true, skipSilence: true, skipMemory: {}, scrollbar: 'pill', navPos: 'left', dockPos: 'bottom', contentWidth: 'full', dotBg: false, dotOpacity: 22, dotScale: 22, customCss: '', netMode: 'auto', autoUpdate: true, updCheckedAt: 0, shuffleSmart: true, stayInList: true, syncOnOpen: false, syncDaily: false, syncControl: false, syncLast: 0, lockLayout: 'art', lockTheme: 'accent', lockControls: true, lockHide: 9, lockHint: true, pinned: [], perf: 'auto', realViz: false, off: [], setupDone: false, vizHidden: [], discord: false, discordId: '', lyrics: true, headphonesPause: true, plSort: 'added', plView: 'list', swipeRows: true, speed: 1, npVideo: true, npVideoBig: false, th3d: true, thLyrics: true, plSafe: false, backupStreams: false } };
 
 /* ── Pinned playlists: quick access in the sidebar, on Home, with Alt+1..9 and Android launcher shortcuts ── */
 const pinnedPls = () => (Array.isArray(S.settings.pinned) ? S.settings.pinned : []).map(id => S.playlists.find(p => p.id === id)).filter(Boolean);
@@ -366,6 +366,8 @@ function updHTML() {
   line += '</div></div>';
   if (a && a.needsInstaller) line += u.how === 'flatpak'
     ? '<p class="meta">This copy is a Flatpak, which cannot replace itself. Download the new .flatpak from the releases page and install it over this one; your library stays.</p>'
+    : u.how === 'pacman'
+    ? '<p class="meta">This copy is managed by pacman (Arch Linux). Update it with your AUR helper, for example <code>yay -Syu wavelength</code>, or rebuild it from the PKGBUILD with <code>makepkg -si</code>. Your library stays.</p>'
     : u.how === 'package'
     ? '<p class="meta">This copy was installed from a .deb or .rpm package, which only your package manager can replace. Download the new package from the releases page and install it over this one; your library stays. The AppImage build updates itself inside the app.</p>'
     : u.how === 'appimage'
@@ -418,7 +420,7 @@ async function autoUpdateCheck() {
 
 /* ── Optional features ── Switching one off hides its controls and stops its work. */
 const FEATURES = [
-  ['viz', 'Visualizer', 'Animated visuals in the full-screen player.'],
+  ['viz', 'Visualizer', 'Animated visuals in Theatre mode.'],
   ['lyrics', 'Lyrics', 'Synced lyrics from several lyric databases.'],
   ['skipper', 'Intro and outro skipper', 'Skips intros, outros and spoken breaks.'],
   ['recap', 'Listening recap', 'Stats by year, month or custom dates.'],
@@ -1082,6 +1084,7 @@ function lyricsPrefetch() {
 function lyricsToggle(force) {
   const on = typeof force === 'boolean' ? force : !R.lyr.on;
   if (on && (S.settings.lyrics === false || !featOn('lyrics'))) return toast('Lyrics are turned off in Settings');
+  if (typeof force !== 'boolean' && typeof npIsOpen === 'function' && npIsOpen()) { S.settings.thLyrics = on; save(); }   // the choice made inside Theatre mode is remembered
   R.lyr.on = on; $('#np').classList.toggle('lyr', on);
   const b = $('#b-lyr'); if (b) b.classList.toggle('on', on);
   if (on) lyricsLoad(); else lyricsStop();
@@ -2392,7 +2395,7 @@ function vSet() {
         : 'Reacts to the real audio, not a fake animation.')}
       <div class="line"><div><div class="l">Visualizer style</div><div class="s" id="viz-style-name">${esc(WLViz.name(vizStyleId()))} · ${plural(vizVisible().length, 'style')}</div></div><button class="btn" data-act="viz-gallery">Preview styles</button></div>
       <details class="style-guide viz-vis"><summary>Choose which styles appear</summary><p class="mut">Hidden styles disappear from the gallery. At least one stays on.</p><div class="chips">${WLViz.styles.map(x => `<button class="chip${vizHiddenList().includes(x.id) ? '' : ' on'}" data-act="viz-vis" data-id="${x.id}" aria-pressed="${!vizHiddenList().includes(x.id)}">${esc(x.name)}</button>`).join('')}</div></details>
-      <div class="line"><div><div class="l">Visualizer size</div><div class="s">Full screen turns the visualizer into the backdrop of the player.</div></div><select class="inp" data-set="vizSize" aria-label="Visualizer size">${[['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large'], ['full', 'Full screen']].map(([v, n]) => `<option value="${v}"${(s.vizSize || 'md') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
+      <div class="line"><div><div class="l">Visualizer size</div><div class="s">How tall the visualizer is along the bottom of Theatre mode when there is no music video.</div></div><select class="inp" data-set="vizSize" aria-label="Visualizer size">${[['sm', 'Small'], ['md', 'Medium'], ['lg', 'Large']].map(([v, n]) => `<option value="${v}"${(s.vizSize || 'md') === v ? ' selected' : ''}>${n}</option>`).join('')}</select></div>
       ${NATIVE ? tg('backupStreams', 'Backup playback servers', 'If the phone cannot get a song from YouTube itself, ask a public Piped server for it. This sends the song’s YouTube id to that server, so it is off by default, and it depends on those servers being up.') : ''}
       ${NATIVE ? tg('realViz', 'Real audio visualizer', 'Reacts to what the phone is actually playing. Android only exposes the output mix, so this asks for the Record Audio permission. Nothing is recorded or stored, and other apps’ sound is included while it plays. If the phone refuses, the generated visualizer is used.') : ''}
       ${NATIVE ? `${tg('lockVisualizer', 'Lock-screen now playing', 'When you lock the phone during playback, Wavelength briefly shows the artwork, the song and a visualizer over the lock screen.')}
@@ -2414,7 +2417,9 @@ function vSet() {
       <div class="line"><div><div class="l">Skip outros &amp; credits</div><div class="s">Credits, dead air and talking at the end. Moves on to the next song.</div></div><select class="inp" data-set="skipOutro" aria-label="Skip outros">${skipOpts(s.skipOutro)}</select></div>
       <div class="line"><div><div class="l">Skip spoken breaks</div><div class="s">Ads, sponsor reads and long silent gaps in the middle of a song or mix.</div></div><select class="inp" data-set="skipBreaks" aria-label="Skip spoken breaks">${skipOpts(s.skipBreaks)}</select></div>
       <div class="line"><div><div class="l">How sure before skipping</div><div class="s">Careful only acts on strong evidence. Eager acts on weaker hints and will sometimes be wrong. Automatic skips always have Undo.</div></div><select class="inp" data-set="skipSure" aria-label="How sure before skipping">${[['careful', 'Careful'], ['balanced', 'Balanced'], ['eager', 'Eager']].map(([v, l]) => `<option value="${v}"${(s.skipSure || 'balanced') === v ? ' selected' : ''}>${l}</option>`).join('')}</select></div>
-      ${tg('lyrics', 'Lyrics', 'Adds a Lyrics button to the full-screen player, and powers in-game lyrics in the Minecraft mod. Only when lyrics are looked up, the song’s title, artist, album and length are sent to LRCLIB, NetEase Music, KuGou and lyrics.ovh to find the best match. Results are kept on this device.')}
+      ${tg('thLyrics', 'Lyrics in Theatre mode', 'Shows synced lyrics as soon as Theatre mode opens. This looks the lyrics up for each song you watch there, the same lookup the Lyrics button does.')}
+      ${tg('th3d', '3D tilt in Theatre mode', 'The queue, lyrics and controls lean toward your mouse. Turn it off for flat panels. It is always off when Reduce motion is on.')}
+      ${tg('lyrics', 'Lyrics', 'Adds a Lyrics button to Theatre mode, and powers in-game lyrics in the Minecraft mod. Only when lyrics are looked up, the song’s title, artist, album and length are sent to LRCLIB, NetEase Music, KuGou and lyrics.ovh to find the best match. Results are kept on this device.')}
       ${NATIVE ? '' : '<div id="gen-box"></div>'}
       ${tg('skipCrowd', 'Use SponsorBlock community data', 'Asks sponsor.ajay.app whether people have marked an intro or outro. It is sent a 4-character fingerprint of the video, never the video itself.')}
       ${NATIVE ? '' : tg('skipSilence', 'Detect silence in the audio', 'After a song is saved, ffmpeg finds quiet lead-ins, dead air and long gaps. Needs ffmpeg and runs only on this computer.')}
@@ -2895,7 +2900,7 @@ function applyPerf() {
 let vizRaf = 0, vizLast = 0, vizPrev = 0, vizStep = 0.035, phase = 0, disp = [];
 let vizW = 0, vizH = 0, vizDpr = 1, vizRO = null;
 const VSTYLES = WLViz.ids;
-const VIZ_SIZES = ['sm', 'md', 'lg', 'full'];
+const VIZ_SIZES = ['sm', 'md', 'lg'];
 /* Android plays through the WebView's native player, which never exposes
    samples to Web Audio. Instead of freezing, the phone draws a track-seeded
    spectrum that runs off the playback clock: it moves only while audio plays,
@@ -2926,7 +2931,7 @@ function vizResize() {
   const c = $('#viz'); if (!c) return;
   const w = Math.max(1, c.clientWidth), h = Math.max(1, c.clientHeight);
   // Full-screen visualizer: draw at the screen's real pixel density (a 4K panel at 250% would otherwise be stretched).
-  const cap = NATIVE ? 1.5 : document.documentElement.dataset.vizSize === 'full' ? 3 : 2;
+  const cap = NATIVE ? 1.5 : 2;
   const dpr = Math.min(cap, devicePixelRatio || 1);
   vizW = w; vizH = h; vizDpr = dpr;
   const cw = Math.round(w * dpr), ch = Math.round(h * dpr);
@@ -2959,15 +2964,11 @@ function vizLoop(ts) {
 function vizSync() {
   const open = $('#np').classList.contains('open'), on = open && S.settings.viz && featOn('viz');
   meterSync(open);
+  if (S.settings.vizSize === 'full') S.settings.vizSize = S.settings.vizSizePrev && S.settings.vizSizePrev !== 'full' ? S.settings.vizSizePrev : 'md';   // Theatre mode replaced the full-screen size
   const size = VIZ_SIZES.includes(S.settings.vizSize) ? S.settings.vizSize : 'md';
   document.documentElement.dataset.vizSize = size;
   $('#viz').style.display = S.settings.viz ? '' : 'none';
   $('#b-viz').textContent = WLViz.name(vizStyleId());
-  const full = $('#b-viz-full');
-  if (full) {
-    full.textContent = size === 'full' ? 'Exit full screen' : 'Full screen';
-    full.classList.toggle('solid', size === 'full');
-  }
   if (window.wlSpectrumFast) window.wlSpectrumFast(on || open);
   if (on && !vizRaf) {
     vizResize();
@@ -4303,7 +4304,7 @@ function uiNow() {
   for (const e of fillEls) e.style.width = '0%';
   hl();
   updateTransport();
-  vidSync();
+  vidSync(); thList();
 }
 function hl() {
   const t = R.cur;
@@ -4328,6 +4329,7 @@ function toggleLike(t) {
 }
 const renderQueueSmooth = () => WLMotion.flip($('#q-list'), renderQueue, { sel: ':scope > .qi' });
 function renderQueue() {
+  thList();
   $('#q-list').innerHTML = R.queue.length ? R.queue.map((t, i) => `<div class="qi${i === R.idx ? ' on' : ''}" data-qi="${i}" data-k="${esc(uid(t))}"><span class="qgrip" title="Drag to reorder" aria-hidden="true">${I.grip}</span>${art(t, 'sm')}<div class="qm"><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist)}${t.localId ? ' ' + localBadge(t) : ''}${t.auto ? ' · endless' : ''}</div></div><button class="ib sm" data-act="qrm" data-i="${i}" title="Remove from queue" aria-label="Remove ${esc(t.title)} from queue">${I.close}</button></div>`).join('') : '<div class="empty">Nothing queued.</div>';
 }
 /* The full-screen player animates, so "is it open" has to mean "will it be
@@ -4342,10 +4344,11 @@ function toggleNP(force) {
   WLMotion.player(() => {
     $('#np').classList.toggle('open', want); vizSync();
     if (npTarget === want) npTarget = null;
-    vidSync();
+    vidSync(); thSync();
+    if (want) thAutoLyrics();
   }, want);
 }
-/* ═════════ themed video in the full-screen player ═════════
+/* ═════════ Theatre mode video ═════════
    The sound always comes from the audio engine. The picture is a muted, picture-only YouTube stream drawn inside a
    frame that takes its colours, dots and corner shape from the current theme, and it follows the audio clock: a drift
    over 0.4 s is a hard seek, a smaller drift is closed by nudging the playback rate for a moment. */
@@ -4355,6 +4358,7 @@ const vidMsg = t => { const m = $('#np-vid-msg'); if (m) { m.textContent = t || 
 function vidStop() {
   clearInterval(VID.timer); VID.timer = 0;
   const v = $('#np-vid'); VID.id = '';
+  $('#np').classList.remove('video-ready');
   if (!v) return;
   v.onerror = null; v.onloadeddata = null;
   try { v.pause(); v.removeAttribute('src'); v.load(); } catch {}
@@ -4368,11 +4372,12 @@ function vidSupport(v) {
 function vidLoad(id, alt = false) {
   const v = $('#np-vid'); if (!v) return;
   VID.id = id; VID.alt = alt; v.muted = true;
+  $('#np').classList.remove('video-ready');
   const sup = vidSupport(v), anyCodec = !!(sup.h264 || sup.vp9 || sup.vp8);
   if (!alt && anyCodec && !sup.h264 && (sup.vp9 || sup.vp8)) return vidLoad(id, true);
   if (!alt) breadcrumb('video support ' + JSON.stringify(sup));
   vidMsg(alt ? 'Trying another video format…' : 'Loading video…');
-  v.onloadeddata = () => { if (VID.id !== id) return; vidMsg(''); vidClock(); };
+  v.onloadeddata = () => { if (VID.id !== id) return; vidMsg(''); vidClock(); $('#np').classList.add('video-ready'); };
   v.onerror = () => {
     if (VID.id !== id) return;
     const e = v.error;
@@ -4380,7 +4385,7 @@ function vidLoad(id, alt = false) {
     if (!alt) return vidLoad(id, true);
     breadcrumb('video failed ' + id);
     vidMsg(LINUX_WEBVIEW && !anyCodec
-      ? 'This system cannot decode video. Install the GStreamer plugins (gst-plugins-good and gst-libav), or use the AppImage, which includes them. The music keeps playing.'
+      ? 'This system cannot decode video. Install the GStreamer plugins (Arch: gst-plugins-good gst-plugins-bad gst-libav; Debian/Ubuntu: gstreamer1.0-plugins-good gstreamer1.0-libav), or use the AppImage, which includes them. The music keeps playing.'
       : 'No video for this song. The music keeps playing.');
   };
   v.src = `/api/video/${encodeURIComponent(id)}${alt ? '?alt=1' : ''}`;
@@ -4413,6 +4418,86 @@ function vidSync() {
   else vidClock();
 }
 document.addEventListener('visibilitychange', () => { if (VID.id) vidClock(); });
+
+/* ═════════ Theatre mode: clock, queue panel, 3D tilt, auto-hide ═════════
+   The layout lives in CSS (a grid that always fills the window). This part only feeds it: the time, the songs coming
+   up, and two numbers (--rx, --ry, between -1 and 1) that say where the mouse is, which the panels turn toward. */
+const TH = { clockT: 0, idleT: 0, raf: 0, tx: 0, ty: 0, listKey: '' };
+const thReduced = () => { try { return matchMedia('(prefers-reduced-motion: reduce)').matches; } catch { return false; } };
+function thClock() {
+  const t = $('#th-time'), dt = $('#th-date'); if (!t) return;
+  const d = new Date(), twelve = /AM|PM/i.test(d.toLocaleTimeString());
+  let h = d.getHours(); if (twelve) h = h % 12 || 12;
+  const hm = (twelve ? String(h) : String(h).padStart(2, '0')) + ':' + String(d.getMinutes()).padStart(2, '0');
+  if (t.textContent !== hm) t.textContent = hm;
+  const day = d.toLocaleDateString([], { weekday: 'short', month: 'short', day: 'numeric' });
+  if (dt && dt.textContent !== day) dt.textContent = day;
+}
+function thList() {
+  const box = $('#th-list'); if (!box || !npIsOpen()) return;
+  const q = R.queue;
+  if (!q.length) { if (TH.listKey) { box.innerHTML = ''; TH.listKey = ''; } return; }
+  const from = Math.max(0, R.idx - 1), items = q.slice(from, from + 14);
+  const key = items.map(uid).join('|') + '#' + R.idx;
+  if (key === TH.listKey) return;
+  TH.listKey = key;
+  box.innerHTML = '<h4>Continue playing</h4>' + items.map((t, k) =>
+    `<div class="th-i${from + k === R.idx ? ' on' : ''}" data-qi="${from + k}" role="button" tabindex="0" aria-label="Play ${esc(t.title)}">${art(t, 'sm')}<div><div class="t">${esc(t.title)}</div><div class="a">${esc(t.artist || '')}</div></div></div>`).join('');
+}
+function thAutoLyrics() {
+  if (S.settings.thLyrics === false || S.settings.lyrics === false || !featOn('lyrics') || R.lyr.on || !R.cur) return;
+  lyricsToggle(true);
+}
+function thTilt(x, y) {
+  TH.tx = x; TH.ty = y;
+  if (!TH.raf) TH.raf = requestAnimationFrame(() => {
+    TH.raf = 0;
+    const np = $('#np'); if (!np) return;
+    np.style.setProperty('--rx', TH.ty.toFixed(3)); np.style.setProperty('--ry', TH.tx.toFixed(3));
+  });
+}
+function thWake() {
+  const np = $('#np'); if (!np) return;
+  if (np.classList.contains('idle')) np.classList.remove('idle');
+  clearTimeout(TH.idleT);
+  if (npIsOpen()) TH.idleT = setTimeout(thIdle, 5000);
+}
+function thIdle() {
+  const np = $('#np'); if (!np || !npIsOpen()) return;
+  const busy = ['#menu', '#modal', '#queue'].some(s => $(s) && $(s).classList.contains('open'))
+    || (document.activeElement && /INPUT|SELECT|TEXTAREA/.test(document.activeElement.tagName));
+  if (!R.playing || busy) return thWake();   // never hide the controls while paused or while a menu is open
+  np.classList.add('idle');
+}
+function thSync() {
+  const np = $('#np'); if (!np) return;
+  const on = npIsOpen(), flat = S.settings.th3d === false || thReduced();
+  np.classList.toggle('flat', flat);
+  const b = $('#b-3d'); if (b) { b.classList.toggle('solid', !flat); b.textContent = flat ? '3D off' : '3D'; }
+  if (flat) thTilt(0, 0);
+  if (on) {
+    thClock(); if (!TH.clockT) TH.clockT = setInterval(thClock, 1000);
+    thList(); thWake();
+  } else {
+    clearInterval(TH.clockT); TH.clockT = 0; clearTimeout(TH.idleT); np.classList.remove('idle');
+    TH.listKey = '';
+  }
+}
+document.addEventListener('pointermove', e => {
+  if (!npIsOpen()) return;
+  thWake();
+  if (e.pointerType === 'touch' || S.settings.th3d === false || thReduced()) return;
+  thTilt(Math.max(-1, Math.min(1, (e.clientX / (innerWidth || 1) - .5) * 2)), Math.max(-1, Math.min(1, (e.clientY / (innerHeight || 1) - .5) * 2)));
+}, { passive: true });
+document.addEventListener('pointerdown', () => { if (npIsOpen()) thWake(); }, { passive: true });
+document.addEventListener('keydown', e => {
+  if (!npIsOpen()) return;
+  thWake();
+  const it = e.target.closest && e.target.closest('.th-i');
+  if (it && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); it.click(); }
+});
+document.documentElement.addEventListener('mouseleave', () => { if (npIsOpen()) thTilt(0, 0); });
+document.addEventListener('visibilitychange', () => { if (npIsOpen()) { thClock(); thWake(); } });
 
 function haptic(ms = 8) { try { if (navigator.vibrate) navigator.vibrate(ms); } catch {} }
 function copyText(text) {
@@ -4907,7 +4992,7 @@ async function refreshHealth() {
 const KEY_ROWS = [
   ['Play / pause', ['Space', 'K']], ['Next / previous', ['N', 'P']], ['Seek 5 seconds', ['←', '→']],
   ['Volume', ['↑', '↓']], ['Mute', ['M']], ['Like current song', ['L']],
-  ['Shuffle', ['S']], ['Repeat mode', ['R']], ['Full-screen player', ['F']], ['Queue', ['Q']],
+  ['Shuffle', ['S']], ['Repeat mode', ['R']], ['Theatre mode', ['F']], ['Queue', ['Q']],
   ['Skip intro / outro', ['K']], ['Lyrics', ['Y']], ['Sleep timer', ['T']], ['Visualizer styles', ['V']], ['Edit current song', ['E']], ['Playback speed', ['[', ']']], ['Undo last remove', ['⌘Z', 'Ctrl Z']],
   ['Focus search', ['/', '⌘K']], ['Shortcuts', ['?']], ['Close overlays', ['Esc']]
 ];
@@ -5087,11 +5172,8 @@ const acts = {
   },
   'np-video': () => { S.settings.npVideo = !S.settings.npVideo; save(); vidSync(); if (S.settings.npVideo && R.cur && R.cur.localId) toast('Video needs a YouTube song'); },
   'np-video-big': () => { S.settings.npVideoBig = !S.settings.npVideoBig; save(); vidSync(); },
-  'viz-full': () => {
-    if (S.settings.vizSize === 'full') S.settings.vizSize = S.settings.vizSizePrev || 'md';
-    else { S.settings.vizSizePrev = VIZ_SIZES.includes(S.settings.vizSize) ? S.settings.vizSize : 'md'; S.settings.vizSize = 'full'; S.settings.viz = true; }
-    save(); vizSync(); syncNativePrefs();
-  },
+  'viz-full': () => toggleNP(),   // kept so older shortcuts and custom CSS buttons still open Theatre mode
+  'th-3d': () => { S.settings.th3d = S.settings.th3d === false; save(); thSync(); },
   'preview-lock': () => {
     try { window.AndroidBridge.previewLockScreen(); }
     catch { toast('The lock-screen view is Android only'); }
@@ -5853,12 +5935,14 @@ new MutationObserver(() => { hideOffSettings(); if ($('#upd-box') && !R.upd) upd
     save();
   }
   if (!['best', 'saver'].includes(S.settings.streamQuality)) S.settings.streamQuality = 'best';
+  // Theatre mode replaced the full-screen player: the video starts on once, and the old "full screen" visualizer size goes.
+  if (!S.settings.thDone) { S.settings.thDone = true; S.settings.npVideo = true; if (S.settings.vizSize === 'full') S.settings.vizSize = 'md'; save(); }
   if (!NATIVE && !/Electron/.test(navigator.userAgent) && 'serviceWorker' in navigator && (location.protocol === 'https:' || ['127.0.0.1', 'localhost'].includes(location.hostname))) navigator.serviceWorker.register('/sw.js').catch(() => {});
   const restored = restoreStateBackup();
   if (restored) toast(`Restored ${restored} playlist${restored === 1 ? '' : 's'} from this device`);
   applyTheme(); applyMotion(); applyReading(); applyVol(); drawSide(); renderQueue(); updateTransport(); syncSleep(); vizSync(); updateSearchClear(); syncNativePrefs(); watchAudioOutputs();
   applyScrollbar(); applyLayout(); applyDots(); applyCustomCss(); ovApplyAll(); applySpeed(); WLMotion.parallax($('#main'), () => $('#view .ph'));
-  applyPerf(); applyFeatures(); syncShortcuts();
+  applyPerf(); applyFeatures(); syncShortcuts(); thSync();
   await refreshHealth(); plGuardCheck(); await route(); restoreSession();
   setTimeout(() => { try { window.AndroidBridge.confirmWebUpdate(); } catch {} }, 3000);
   setTimeout(autoUpdateCheck, 12000);

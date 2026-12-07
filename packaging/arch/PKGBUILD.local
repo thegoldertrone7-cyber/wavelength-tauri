@@ -1,0 +1,46 @@
+# Maintainer: Wavelength <https://github.com/thegoldertrone7-cyber/wavelength-tauri>
+#
+# Builds the package from the checkout this file lives in (packaging/arch/ inside the repository).
+#     makepkg -p PKGBUILD.local -si        or        bash scripts/build-arch.sh
+pkgname=wavelength
+pkgver=2.10.0
+pkgrel=1
+pkgdesc='Free, ad-free music player with native audio, synced lyrics and a 3D Theatre mode'
+arch=('x86_64' 'aarch64')
+url='https://github.com/thegoldertrone7-cyber/wavelength-tauri'
+license=('custom')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
+         'yt-dlp' 'ffmpeg')
+makedepends=('cargo' 'pkgconf')
+optdepends=('xdg-desktop-portal: file pickers and Wayland integration'
+            'pipewire-pulse: audio output through PipeWire')
+options=('!lto')
+source=('wavelength.desktop')
+sha256sums=('SKIP')
+
+_root() { cd "$startdir/../.." && pwd; }
+
+prepare() {
+  cd "$(_root)/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$(_root)/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  # Keep build output inside the checkout so a second run is incremental.
+  cargo build --release --frozen
+}
+
+package() {
+  local root; root="$(_root)"
+  install -Dm755 "$root/src-tauri/target/release/wavelength" "$pkgdir/usr/bin/wavelength"
+  install -d "$pkgdir/usr/lib/Wavelength"
+  cp -a "$root/public" "$pkgdir/usr/lib/Wavelength/public"
+  install -Dm644 "$srcdir/wavelength.desktop" "$pkgdir/usr/share/applications/app.wavelength.music.desktop"
+  install -Dm644 "$root/src-tauri/icons/32x32.png" "$pkgdir/usr/share/icons/hicolor/32x32/apps/app.wavelength.music.png"
+  install -Dm644 "$root/src-tauri/icons/128x128.png" "$pkgdir/usr/share/icons/hicolor/128x128/apps/app.wavelength.music.png"
+  install -Dm644 "$root/src-tauri/icons/128x128@2x.png" "$pkgdir/usr/share/icons/hicolor/256x256/apps/app.wavelength.music.png"
+  install -Dm644 "$root/src-tauri/icons/icon.png" "$pkgdir/usr/share/icons/hicolor/512x512/apps/app.wavelength.music.png"
+}

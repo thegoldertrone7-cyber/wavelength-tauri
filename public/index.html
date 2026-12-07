@@ -49,8 +49,8 @@
 
 <footer class="player" id="player" aria-label="Player">
   <div class="p-left">
-    <div class="p-art" id="p-art" data-act="np" title="Open full-screen player"><div class="art"><span class="art-d"></span></div></div>
-    <div class="p-meta" id="p-meta" data-act="np" title="Open full-screen player"><div class="p-title" id="p-title">Nothing playing</div><div class="p-artist" id="p-artist">Pick a song to start</div></div>
+    <div class="p-art" id="p-art" data-act="np" title="Open Theatre mode"><div class="art"><span class="art-d"></span></div></div>
+    <div class="p-meta" id="p-meta" data-act="np" title="Open Theatre mode"><div class="p-title" id="p-title">Nothing playing</div><div class="p-artist" id="p-artist">Pick a song to start</div></div>
     <button class="ib hrt" data-act="like" id="p-like" title="Like current song (L)"></button>
   </div>
   <div class="p-center">
@@ -65,41 +65,63 @@
   </div>
   <div class="p-right">
     <button class="ib" data-act="queue" data-ic="queue" title="Queue"></button>
-    <button class="ib" data-act="np" data-ic="expand" title="Full screen"></button>
+    <button class="ib" data-act="np" data-ic="expand" title="Theatre mode (F)"></button>
     <button class="ib js-vol-icon" data-act="mute" id="b-mute" title="Mute (M)"></button>
     <div class="dtw vol" data-vol role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" aria-valuetext="80 percent"><div class="dt"><i id="v-fill" class="js-vol-fill"></i></div></div>
   </div>
 </footer>
 
-<section class="np" id="np">
-  <div class="np-bg"></div>
-  <button class="ib x" data-act="np" data-ic="close" title="Close"></button>
-  <div class="np-art" id="np-art"></div>
-  <div class="np-video" id="np-video">
-    <video id="np-vid" muted playsinline disablepictureinpicture disableremoteplayback preload="auto"></video>
-    <div class="np-vid-fx" aria-hidden="true"></div>
-    <span class="np-vid-msg" id="np-vid-msg" role="status"></span>
-    <button class="ib np-vid-big" data-act="np-video-big" data-ic="expand" title="Larger video" aria-label="Larger video"></button>
+<section class="np" id="np" aria-label="Theatre mode">
+  <div class="th-stage" aria-hidden="true">
+    <div class="np-bg"></div>
+    <div class="np-video" id="np-video">
+      <video id="np-vid" muted playsinline disablepictureinpicture disableremoteplayback preload="auto"></video>
+      <div class="np-vid-fx"></div>
+    </div>
+    <canvas id="viz"></canvas>
+    <div class="th-shade"></div>
+    <div class="th-rim"></div>
   </div>
-  <div class="np-meta"><h2 id="np-title">Nothing playing</h2><p id="np-artist"></p><button class="ib np-like" data-act="like" data-ic="heart" title="Like current song (L)" aria-label="Like current song"></button></div>
-  <div class="np-lyrics" id="np-lyrics" aria-live="polite"></div>
-  <canvas id="viz"></canvas>
-  <div class="prog wide"><span class="tm t-cur">0:00</span><div class="dtw" data-seek role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="dt"><i class="js-fill"></i></div></div><span class="tm t-tot">0:00</span></div>
-  <div class="np-vol">
-    <button class="ib js-vol-icon" data-act="mute" title="Mute (M)" aria-label="Mute"></button>
-    <div class="np-vol-body">
-      <div class="dtw vol" data-vol role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" aria-valuetext="80 percent"><div class="dt"><i class="js-vol-fill"></i></div></div>
-      <div class="np-meter" id="np-meter" aria-hidden="true"></div>
+  <span class="np-vid-msg" id="np-vid-msg" role="status"></span>
+  <button class="ib x" data-act="np" data-ic="close" title="Exit Theatre mode (Esc)" aria-label="Exit Theatre mode"></button>
+  <div class="th-scene" id="th-scene">
+    <div class="th-clock" aria-hidden="true"><b id="th-time">--:--</b><span id="th-date"></span></div>
+    <aside class="th-list" id="th-list" aria-label="Continue playing"></aside>
+    <div class="th-center">
+      <div class="th-card"><div class="np-art" id="np-art"></div></div>
+      <div class="np-meta"><h2 id="np-title">Nothing playing</h2><p id="np-artist"></p><button class="ib np-like" data-act="like" data-ic="heart" title="Like current song (L)" aria-label="Like current song"></button></div>
+    </div>
+    <div class="np-lyrics" id="np-lyrics" aria-live="polite"></div>
+    <div class="th-dock">
+      <div class="prog wide"><span class="tm t-cur">0:00</span><div class="dtw" data-seek role="slider" tabindex="0" aria-label="Seek" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0"><div class="dt"><i class="js-fill"></i></div></div><span class="tm t-tot">0:00</span></div>
+      <div class="th-row">
+        <div class="np-vol">
+          <button class="ib js-vol-icon" data-act="mute" title="Mute (M)" aria-label="Mute"></button>
+          <div class="np-vol-body">
+            <div class="dtw vol" data-vol role="slider" tabindex="0" aria-label="Volume" aria-valuemin="0" aria-valuemax="100" aria-valuenow="80" aria-valuetext="80 percent"><div class="dt"><i class="js-vol-fill"></i></div></div>
+            <div class="np-meter" id="np-meter" aria-hidden="true"></div>
+          </div>
+        </div>
+        <div class="ctl">
+          <button class="ib" data-act="shuffle" data-ic="shuffle" title="Shuffle"></button>
+          <button class="ib lg" data-act="prev" data-ic="prev" title="Previous"></button>
+          <button class="pp" data-act="play" aria-label="Play or pause"><svg class="dm" viewBox="0 0 25 25"></svg><span class="pp-i"></span></button>
+          <button class="ib lg" data-act="next" data-ic="next" title="Next"></button>
+          <button class="ib" data-act="repeat" data-ic="repeat" title="Repeat"></button>
+        </div>
+        <div class="acts">
+          <button class="btn" data-act="np-video" id="b-video" title="Show the music video behind the player">Video</button>
+          <button class="btn" data-act="th-3d" id="b-3d" title="3D tilt that follows your mouse">3D</button>
+          <button class="btn" data-act="viz-style" id="b-viz">Matrix</button>
+          <button class="btn" data-act="queue">Queue</button>
+          <button class="btn" data-act="lyrics" id="b-lyr" title="Lyrics (Y)">Lyrics</button>
+          <button class="btn th-more" data-act="sleep-menu" id="b-sleep">Sleep</button>
+          <button class="btn th-more" data-act="speed-menu" id="b-speed" title="Playback speed ( [ and ] )">1×</button>
+          <button class="btn th-more" data-act="edit-song" id="b-edit" title="Edit title, artist and image (E)">Edit</button>
+        </div>
+      </div>
     </div>
   </div>
-  <div class="ctl">
-    <button class="ib" data-act="shuffle" data-ic="shuffle" title="Shuffle"></button>
-    <button class="ib lg" data-act="prev" data-ic="prev" title="Previous"></button>
-    <button class="pp" data-act="play" aria-label="Play or pause"><svg class="dm" viewBox="0 0 25 25"></svg><span class="pp-i"></span></button>
-    <button class="ib lg" data-act="next" data-ic="next" title="Next"></button>
-    <button class="ib" data-act="repeat" data-ic="repeat" title="Repeat"></button>
-  </div>
-  <div class="acts"><button class="btn" data-act="np-video" id="b-video" title="Play the music video, framed in your theme">Video</button><button class="btn" data-act="viz-style" id="b-viz">Matrix</button><button class="btn" data-act="viz-full" id="b-viz-full">Full screen</button><button class="btn" data-act="queue">Queue</button><button class="btn" data-act="sleep-menu" id="b-sleep">Sleep</button><button class="btn" data-act="speed-menu" id="b-speed" title="Playback speed ( [ and ] )">1×</button><button class="btn" data-act="lyrics" id="b-lyr" title="Lyrics (Y)">Lyrics</button><button class="btn" data-act="edit-song" id="b-edit" title="Edit title, artist and image (E)">Edit</button></div>
 </section>
 
 <aside class="queue card" id="queue">

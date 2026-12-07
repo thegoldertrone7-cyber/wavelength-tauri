@@ -14,3 +14,6 @@ dist/
 
 src-tauri/tauri.conf.local.json
 *.key
+
+# Generated Android build tree
+android-app/

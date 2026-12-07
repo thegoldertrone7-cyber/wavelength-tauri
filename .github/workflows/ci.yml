@@ -21,3 +21,21 @@ jobs:
         with: { workspaces: src-tauri }
       - name: Rust unit tests (bridge, store)
         run: cargo test --manifest-path src-tauri/Cargo.toml
+
+  # The pacman package builds and its tests pass inside a clean Arch Linux container.
+  arch:
+    runs-on: ubuntu-22.04
+    container: archlinux:base-devel
+    steps:
+      - name: System packages
+        run: pacman -Syu --noconfirm --needed git sudo
+      - uses: actions/checkout@v4
+      - name: Build the pacman package
+        run: |
+          git config --global --add safe.directory '*'
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE' && bash scripts/build-arch.sh"
+      - name: Package contents
+        run: pacman -Qlp dist/wavelength-*.pkg.tar.zst | head -40

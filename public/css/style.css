@@ -2041,7 +2041,7 @@ html[data-viz-size=full] .np.lyr #viz{display:block}
 .np-vid-msg{position:absolute;left:12px;right:56px;bottom:10px;font:500 11px var(--font-m);color:var(--text2);text-shadow:0 1px 6px rgba(0,0,0,.7);pointer-events:none}
 .np-vid-big{position:absolute;right:8px;bottom:8px;background:color-mix(in srgb,var(--card) 70%,transparent);border:1px solid var(--line)}
 .np.video-big .np-video{width:min(94vw,calc(60vh*16/9));max-height:60vh}
-html:not([data-viz-size=full]) .np.video-on #viz{display:none!important}
+html .np.video-ready #viz{display:none!important}
 [data-style=win11] .np-video{--vid-r:8px}[data-style=kde] .np-video{--vid-r:4px}[data-style=macos] .np-video{--vid-r:14px}
 [data-style=gnome] .np-video{--vid-r:18px}[data-style=classic] .np-video{--vid-r:12px}[data-style=glass] .np-video{--vid-r:26px}[data-style=oneui] .np-video{--vid-r:36px}
 @media (max-width:860px){.np-video{width:min(92vw,520px);max-height:30vh}}
@@ -2095,3 +2095,250 @@ html:not([data-viz-size=full]) .np.video-on #viz{display:none!important}
    size, which a Windows GPU keeps repainting. Hidden, it costs nothing. */
 .np{visibility:hidden;transition:opacity .35s linear,transform .6s var(--soft),visibility 0s linear .6s}
 .np.open{visibility:visible;transition-delay:0s,0s,0s}
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+   THEATRE MODE
+   Replaces the old full-screen player. The song's music video fills the whole window (artwork blur when there is no
+   video), an accent-coloured rim glows around the edge, and the interface floats above it in 3D glass panels that tilt
+   toward the mouse: a big clock, the queue on the left, the now-playing card in the middle, lyrics on the right and
+   a transport dock along the bottom.
+
+   Everything is laid out with one CSS grid that fills the window exactly (position:fixed; inset:0, every track is
+   minmax(0,…)), and every size is clamp()-ed against the shorter screen side, so nothing can spill off a small, scaled
+   or odd-shaped display. Short and narrow windows drop the least important pieces instead of overflowing.
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+html .np.np{
+  /* Theatre is always a dark room, whatever theme the rest of the app wears. */
+  --bg:#050507;--card:rgba(16,16,22,.58);--card2:rgba(255,255,255,.14);--line:rgba(255,255,255,.17);
+  --text:#fff;--text2:rgba(255,255,255,.78);--text3:rgba(255,255,255,.54);--dot:rgba(255,255,255,.22);
+  --invert:#fff;--on-invert:#0b0b0d;color-scheme:dark;
+  --rx:0;--ry:0;--th-gap:clamp(8px,1.9vmin,24px);--th-pad:clamp(10px,2.4vmin,30px);
+  display:block;position:fixed;inset:0;width:100%;height:100%;max-height:100%;padding:0;gap:0;border-radius:0;overflow:hidden;
+  background:#050507;color:var(--text);backdrop-filter:none;-webkit-backdrop-filter:none;
+}
+html .np .th-stage{position:absolute;inset:0;z-index:0;overflow:hidden;background:#050507;pointer-events:none}
+html .np .np-bg{position:absolute;inset:-8%;z-index:0;background:var(--np-art,none) center/cover;filter:blur(40px) saturate(1.7) brightness(.78);opacity:.9;
+  transform:translate3d(calc(var(--ry)*-.8%),calc(var(--rx)*-.8%),0) scale(1.04);transition:transform .6s var(--soft)}
+html[data-perf=lite] .np .np-bg{filter:blur(26px) saturate(1.5) brightness(.75)}
+
+/* the video: full bleed, slightly oversized so the parallax never shows an edge */
+html .np .np-video{display:none;position:absolute;inset:0;width:auto;max-height:none;aspect-ratio:auto;border-radius:0;border:0;box-shadow:none;
+  background:transparent;overflow:hidden;opacity:0;z-index:1;transition:opacity .9s var(--soft)}
+html .np.video-on .np-video{display:block}
+html .np.video-ready .np-video{opacity:1}
+html .np .np-video video{position:absolute;inset:-3%;width:106%;height:106%;object-fit:cover;background:transparent;
+  transform:translate3d(calc(var(--ry)*-1.1%),calc(var(--rx)*-1.1%),0);transition:transform .6s var(--soft)}
+html .np .np-vid-fx{opacity:.16}
+html .np.video-on .np-art{display:block}
+
+html .np #viz{position:absolute;left:0;right:0;bottom:0;top:auto;width:100%;height:30vh;z-index:2;opacity:.6;mix-blend-mode:screen;pointer-events:none;inset:auto 0 0 0}
+html[data-viz-size=sm] .np #viz{height:18vh}html[data-viz-size=lg] .np #viz{height:46vh}
+html .np.lyr #viz{display:block}
+
+.th-shade{position:absolute;inset:0;z-index:3;pointer-events:none;
+  background:radial-gradient(125% 95% at 50% 42%,transparent 38%,rgba(0,0,0,.6) 100%),
+    linear-gradient(180deg,rgba(0,0,0,.55) 0,transparent 28%,transparent 48%,rgba(0,0,0,.82) 100%)}
+.th-rim{position:absolute;inset:0;z-index:4;pointer-events:none;
+  box-shadow:inset 0 0 0 2px rgba(var(--accent-rgb),.9),inset 0 0 36px 3px rgba(var(--accent-rgb),.62),inset 0 0 150px 8px rgba(var(--accent-rgb),.3);
+  animation:thRim 5s ease-in-out infinite alternate}
+@keyframes thRim{from{opacity:.62}to{opacity:1}}
+
+html .np .x{position:absolute;top:max(clamp(10px,1.8vmin,22px),var(--safe-top));right:max(clamp(10px,1.8vmin,22px),env(safe-area-inset-right));z-index:9;
+  width:clamp(34px,5vmin,44px);height:clamp(34px,5vmin,44px);background:var(--card);border:1px solid var(--line);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:opacity .5s,background .25s,transform .5s var(--spring)}
+html .np .np-vid-msg{position:absolute;left:max(var(--th-pad),env(safe-area-inset-left));top:max(clamp(12px,2vmin,24px),var(--safe-top));right:auto;bottom:auto;z-index:8;
+  max-width:min(60vw,520px);padding:7px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font:500 11px/1.4 var(--font-m);color:var(--text2);
+  backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
+html .np .np-vid-msg:empty{display:none}
+
+/* ── the scene: one grid that fills the window ── */
+html .np .th-scene{position:absolute;inset:0;z-index:5;display:grid;min-width:0;min-height:0;
+  grid-template-columns:minmax(0,clamp(190px,23vw,330px)) minmax(0,1fr) minmax(0,clamp(220px,32vw,500px));
+  grid-template-rows:auto minmax(0,1fr) auto;
+  grid-template-areas:"clock clock clock" "list center lyr" "dock dock dock";
+  gap:var(--th-gap);
+  padding:max(var(--th-pad),var(--safe-top)) max(var(--th-pad),env(safe-area-inset-right)) max(var(--th-pad),var(--safe-bottom)) max(var(--th-pad),env(safe-area-inset-left));
+  perspective:1500px;perspective-origin:50% 42%}
+html .np .th-scene>*{min-width:0;min-height:0}
+
+.th-clock{grid-area:clock;justify-self:center;text-align:center;line-height:.9;pointer-events:none;
+  transform:rotateX(calc(var(--rx)*-2.5deg)) rotateY(calc(var(--ry)*3.5deg));transition:opacity .6s,transform .4s var(--soft)}
+.th-clock b{display:block;font:800 clamp(44px,13vmin,170px)/.9 var(--font-d);letter-spacing:.04em;font-variant-numeric:tabular-nums;
+  color:rgba(255,255,255,.06);-webkit-text-stroke:max(1.5px,.2vmin) rgba(255,255,255,.9);
+  filter:drop-shadow(0 0 .9vmin rgba(var(--accent-rgb),.8)) drop-shadow(0 0 3.4vmin rgba(var(--accent-rgb),.5))}
+.th-clock span{display:block;margin-top:1vmin;font:700 clamp(10px,1.6vmin,15px)/1 var(--font-m);letter-spacing:.24em;text-transform:uppercase;color:var(--text2);text-shadow:0 1px 10px rgba(0,0,0,.8)}
+
+/* queue, left: a tilted glass panel */
+.th-list{grid-area:list;align-self:stretch;overflow:hidden;display:flex;flex-direction:column;gap:5px;padding:clamp(8px,1.5vmin,14px);
+  border-radius:clamp(16px,2.6vmin,28px);background:var(--card);border:1px solid var(--line);
+  backdrop-filter:blur(22px) saturate(1.6);-webkit-backdrop-filter:blur(22px) saturate(1.6);
+  box-shadow:0 40px 90px -30px rgba(0,0,0,.85),inset 0 1px 0 rgba(255,255,255,.13);
+  transform-origin:0 50%;transform:rotateY(calc(17deg + var(--ry)*5deg)) rotateX(calc(var(--rx)*-4deg));
+  -webkit-mask-image:linear-gradient(#000 80%,transparent);mask-image:linear-gradient(#000 80%,transparent);
+  transition:opacity .6s,transform .35s var(--soft)}
+.th-list:empty{visibility:hidden}
+.th-list h4{flex:none;margin:0;padding:2px 6px 6px;font:700 10px/1 var(--font-m);letter-spacing:.16em;text-transform:uppercase;color:var(--text2)}
+.th-i{flex:none;display:grid;grid-template-columns:clamp(30px,4.6vmin,46px) minmax(0,1fr);gap:10px;align-items:center;padding:5px 6px;border-radius:14px;cursor:pointer;
+  transition:background .25s,transform .45s var(--spring),box-shadow .3s}
+.th-i:hover{background:var(--card2);transform:translateX(5px)}
+.th-i.on{background:rgba(var(--accent-rgb),.3);box-shadow:0 0 0 1px rgba(var(--accent-rgb),.65),0 0 28px -6px rgba(var(--accent-rgb),.85)}
+.th-i .art{width:100%;border-radius:10px}
+.th-i>div{min-width:0}
+.th-i .t,.th-i .a{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.th-i .t{font:600 12.5px/1.25 var(--font-b)}
+.th-i .a{font:400 10.5px/1.3 var(--font-m);color:var(--text2)}
+
+/* centre: the now-playing card floats and tilts */
+html .np .th-center{grid-area:center;display:flex;flex-direction:column;align-items:center;justify-content:flex-end;gap:clamp(6px,1.4vmin,16px);container-type:size;overflow:hidden}
+html .np:not(.lyr) .th-center{grid-column:2/4}
+.th-card{--cw:clamp(96px,min(34vh,28vw),380px);width:var(--cw);flex:none;position:relative;transform-style:preserve-3d;
+  transform:perspective(1100px) rotateY(calc(var(--ry)*13deg)) rotateX(calc(var(--rx)*-10deg));
+  filter:drop-shadow(0 3.4vmin 4.4vmin rgba(0,0,0,.62));animation:thFloat 7s ease-in-out infinite;transition:transform .3s var(--soft)}
+@supports (width:1cqw){.th-card{--cw:clamp(80px,min(100cqw - 8px,100cqh - 140px),400px)}}
+@keyframes thFloat{50%{translate:0 -1.3vmin}}
+html .np .th-card .np-art{width:100%;aspect-ratio:1;animation:none;filter:none}
+html .np .th-card .np-art .art{width:100%;border-radius:clamp(14px,2.6vmin,30px);box-shadow:0 0 0 1px rgba(255,255,255,.2),0 0 4.4vmin rgba(var(--accent-rgb),.5)}
+.th-card::after{content:'';position:absolute;inset:0;border-radius:clamp(14px,2.6vmin,30px);pointer-events:none;mix-blend-mode:overlay;
+  background:linear-gradient(115deg,rgba(255,255,255,.34),transparent 36%,transparent 64%,rgba(255,255,255,.12))}
+html .np .np-meta{flex:none;min-height:0;max-width:100%;padding:0 4px;text-shadow:0 2px 18px rgba(0,0,0,.75)}
+html .np .np-meta h2{font-size:clamp(17px,3.3vmin,38px);line-height:1.12;max-width:100%;-webkit-line-clamp:2}
+html .np .np-meta p{font-size:clamp(10px,1.6vmin,14px);max-width:100%;margin-top:4px}
+html .np .np-like{margin:4px auto 0;width:clamp(30px,4.4vmin,40px);height:clamp(30px,4.4vmin,40px)}
+
+/* lyrics, right: big stacked words */
+html .np .np-lyrics{grid-area:lyr;display:none;min-height:0;transform-origin:100% 50%;
+  transform:rotateY(calc(-15deg + var(--ry)*5deg)) rotateX(calc(var(--rx)*-4deg));transition:transform .35s var(--soft)}
+html .np.lyr .np-lyrics{display:flex;flex-direction:column;width:auto;max-width:100%;flex:none;align-items:center;justify-content:center;position:relative;min-height:0}
+html .np .lyr-scroll{text-shadow:0 2px 24px rgba(0,0,0,.8)}
+html .np .ll{font:800 clamp(17px,4vmin,44px)/1.14 var(--font-b);padding:clamp(4px,.9vmin,10px) clamp(6px,1.2vmin,16px);color:rgba(255,255,255,.46)}
+html .np .ll.past{color:rgba(255,255,255,.3)}
+html .np .ll.on{color:#fff;text-shadow:0 0 30px rgba(var(--accent-rgb),.95),0 2px 20px rgba(0,0,0,.7);transform:scale(1.05)}
+html .np .lp{font-size:clamp(14px,2.4vmin,22px)}
+html .np .lyr-pad{height:20vh}
+
+/* dock, bottom: transport on a glass bar leaning toward the viewer */
+.th-dock{grid-area:dock;justify-self:center;width:min(100%,1180px);display:grid;gap:clamp(4px,1vmin,10px);
+  padding:clamp(8px,1.5vmin,16px) clamp(12px,2.4vmin,26px);border-radius:clamp(18px,3.4vmin,34px);
+  background:var(--card);border:1px solid var(--line);backdrop-filter:blur(26px) saturate(1.7);-webkit-backdrop-filter:blur(26px) saturate(1.7);
+  box-shadow:0 30px 80px -28px rgba(0,0,0,.9),inset 0 1px 0 rgba(255,255,255,.15),0 0 0 1px rgba(var(--accent-rgb),.14);
+  transform-origin:50% 100%;transform:rotateX(calc(5deg + var(--rx)*-2deg)) rotateY(calc(var(--ry)*2deg));transition:opacity .6s,transform .35s var(--soft)}
+html .np .th-dock .prog.wide{width:100%;max-width:none;margin:0}
+.th-row{display:grid;grid-template-columns:minmax(0,.9fr) auto minmax(0,1.7fr);align-items:center;gap:clamp(8px,1.6vmin,18px);min-width:0}
+html .np .th-row .np-vol{width:100%;max-width:240px;justify-self:start}
+html .np .th-row .ctl{justify-self:center;gap:clamp(4px,1vmin,10px)}
+html .np .th-row .pp{width:clamp(44px,7.6vmin,60px);height:clamp(44px,7.6vmin,60px)}
+html .np .th-row .acts{margin:0;justify-content:flex-end;flex-wrap:wrap;gap:6px}
+html .np .th-dock .btn{padding:7px 12px;font-size:10px;letter-spacing:.08em;background:rgba(255,255,255,.07)}
+html .np .th-dock .btn.solid{background:#fff;color:#0b0b0d}
+
+/* idle: after a few seconds of stillness the chrome fades and only the picture, clock, card and lyrics stay */
+html .np.idle{cursor:none}
+html .np.idle .th-list,html .np.idle .th-dock,html .np.idle .x,html .np.idle .np-vid-msg{opacity:0;pointer-events:none}
+html .np.idle .th-dock{transform:translateY(16px) rotateX(10deg)}
+
+/* 3D off, or reduced motion: panels stay flat and nothing follows the mouse */
+html .np.flat{--rx:0 !important;--ry:0 !important}
+html .np.flat .th-list,html .np.flat .np-lyrics,html .np.flat .th-dock,html .np.flat .th-card,html .np.flat .th-clock{transform:none;animation:none}
+@media (prefers-reduced-motion:reduce){
+  html .np .th-card{animation:none}.th-rim{animation:none}
+  html .np .th-list,html .np .np-lyrics,html .np .th-dock,html .np .th-card,html .np .th-clock{transform:none}
+}
+html[data-perf=lite] .th-list,html[data-perf=lite] .th-dock,html[data-perf=lite] .np .x,html[data-perf=lite] .np-vid-msg{backdrop-filter:none;-webkit-backdrop-filter:none;background:rgba(10,10,14,.8)}
+
+/* ── fitting every display ── */
+/* medium windows: narrower side panels, tighter dock */
+@media (max-width:1100px){
+  html .np .th-scene{grid-template-columns:minmax(0,clamp(160px,22vw,240px)) minmax(0,1fr) minmax(0,clamp(200px,34vw,380px))}
+  .th-row{grid-template-columns:minmax(0,.7fr) auto minmax(0,1.6fr)}
+  html .np .th-row .np-vol{max-width:180px}
+}
+/* narrow windows and portrait phones: one column. The queue panel goes; lyrics replace the card while they are on. */
+@media (max-width:860px){
+  html .np .th-scene{grid-template-columns:minmax(0,1fr);grid-template-rows:auto minmax(0,1fr) auto;grid-template-areas:"clock" "main" "dock"}
+  .th-list{display:none}
+  html .np .th-center,html .np .np-lyrics{grid-area:main}
+  html .np:not(.lyr) .th-center{grid-column:auto}
+  html .np.lyr .th-center{display:none}
+  html .np .np-lyrics,html .np .th-list{transform:none}
+  html .np .ll{font-size:clamp(18px,5.4vw,30px)}
+  .th-dock{width:100%}
+  .th-row{grid-template-columns:minmax(0,1fr);justify-items:center;gap:8px}
+  html .np .th-row .ctl{order:1}html .np .th-row .np-vol{order:2;max-width:min(320px,100%);justify-self:center}
+  html .np .th-row .acts{order:3;width:100%;justify-content:flex-start;flex-wrap:nowrap;overflow-x:auto;scrollbar-width:none;padding-bottom:2px}
+  html .np .th-row .acts::-webkit-scrollbar{display:none}
+  html .np .th-row .acts .btn{flex:none}
+  html .np .np-vid-msg{top:auto;bottom:calc(var(--th-pad) + 150px)}
+}
+/* short windows (laptops, 150% scaling, split screens): drop the extras, never the controls */
+@media (max-height:640px){
+  .th-clock span{display:none}
+  html .np .th-row .th-more,.np-meter{display:none}
+  html .np .np-like{display:none}
+}
+@media (max-height:520px){
+  .th-clock{display:none}
+  html .np .th-scene{grid-template-rows:0 minmax(0,1fr) auto}
+  .th-list h4{display:none}
+  html .np .th-row .np-vol{display:none}
+  .th-row{grid-template-columns:auto minmax(0,1fr)}
+  html .np .th-row .acts{justify-content:flex-end}
+  html .np .th-dock .tm{font-size:10px}
+}
+@media (max-height:520px) and (max-width:860px){
+  .th-row{grid-template-columns:minmax(0,1fr)}
+  html .np .th-row .acts{display:none}
+}
+@media (max-height:380px){
+  html .np .np-meta p{display:none}
+  .th-dock{padding:6px 12px}
+}
+/* very wide / very tall screens: keep the dock and panels from stretching into strips */
+@media (min-width:2200px){.th-dock{width:min(100%,1500px)}}
+/* High-contrast and large-text settings keep the dock readable */
+html[data-contrast=high] .th-list,html[data-contrast=high] .th-dock{background:rgba(0,0,0,.88)}
+
+/* ══════════════════════════════════════════════════════════════════════════════════════════════════════════════════
+   FITTING EVERY DISPLAY
+   Windows laptops and scaled monitors (125–200%) give the page far fewer CSS pixels than the window's nominal size, so
+   a layout built for 1280×840 lost its player bar and the bottom of every page. The window is now sized for the
+   screen (src-tauri/src/lib.rs), and these rules make the page itself follow whatever size it is given.
+══════════════════════════════════════════════════════════════════════════════════════════════════════════════════ */
+html,body{height:100%;max-height:100%;width:100%;overflow:hidden}
+@supports (height:100dvh){html,body{height:100dvh;max-height:100dvh}}
+.app,.side,.main,.queue{min-height:0;min-width:0}
+.sheet{max-height:calc(100vh - 32px)}
+@supports (height:100dvh){.sheet{max-height:calc(100dvh - 32px)}}
+.modal{padding:16px;overflow:hidden}
+
+@media (min-width:861px){
+  .app{grid-template-columns:clamp(196px,20vw,268px) minmax(0,1fr)}
+  .player{min-width:0}
+}
+/* windows between a phone and a laptop: tighter player and content padding */
+@media (min-width:861px) and (max-width:1060px){
+  html[data-style] .player{gap:10px;padding:0 16px}
+  .view{padding-left:20px;padding-right:20px}
+  .top{padding-left:20px;padding-right:20px}
+}
+/* short windows: the player bar gets thinner and the work area taller */
+@media (min-width:861px) and (max-height:760px){
+  .app{inset:10px 10px 94px;gap:10px}
+  html[data-style] .player{height:74px;left:10px;right:10px;bottom:10px;padding-top:0;padding-bottom:0}
+  html[data-style] .queue{top:10px;bottom:94px}
+  .pp{width:48px;height:48px}.p-art .art{width:50px}
+  .view{padding:4px 22px 26px}
+  h1.ttl{margin:6px 0 14px}
+  .side{padding:14px 10px 6px}.logo{padding-bottom:10px}.nav a{padding:9px 14px}
+  .toast{bottom:92px}
+}
+@media (min-width:861px) and (max-height:600px){
+  .app{inset:8px 8px 82px}
+  html[data-style] .player{height:66px;left:8px;right:8px;bottom:8px}
+  html[data-style] .queue{top:8px;bottom:82px}
+  .nav a{padding:7px 12px}.side-h{padding-top:8px}.top{padding-top:10px;padding-bottom:8px}
+  .pp{width:44px;height:44px}.p-art .art{width:44px}
+  h1.ttl{font-size:clamp(26px,4vw,36px);margin:4px 0 10px}
+}
+@media (max-height:480px){
+  .sheet{padding:18px;border-radius:24px}
+}

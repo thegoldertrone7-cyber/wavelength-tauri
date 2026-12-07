@@ -65,6 +65,28 @@ fn boot(
     })
 }
 
+/// (width, height, min width, min height, maximised) in logical pixels, chosen from the primary monitor.
+fn fit_window(app: &tauri::App) -> (f64, f64, f64, f64, bool) {
+    let (mut w, mut h) = (1280.0_f64, 840.0_f64);
+    let (mut min_w, mut min_h) = (900.0_f64, 620.0_f64);
+    let mut maximize = false;
+    if let Ok(Some(m)) = app.primary_monitor() {
+        let scale = m.scale_factor().max(0.5);
+        let size = m.size();
+        let (lw, lh) = (size.width as f64 / scale, size.height as f64 / scale);
+        if lw > 200.0 && lh > 200.0 {
+            // The taskbar / dock / panel and the title bar take roughly 110 logical pixels of height.
+            let (usable_w, usable_h) = ((lw - 24.0).max(480.0), (lh - 110.0).max(400.0));
+            w = w.min(usable_w);
+            h = h.min(usable_h);
+            min_w = min_w.min(w);
+            min_h = min_h.min(h);
+            maximize = lh < 900.0 || lw < 1400.0;
+        }
+    }
+    (w, h, min_w, min_h, maximize)
+}
+
 pub fn run() {
     diag::install_panic_hook(data_dir());
     // WebKitGTK's DMA-BUF renderer is the usual cause of blank windows and web-process crashes on Linux (NVIDIA,
@@ -159,14 +181,20 @@ pub fn run() {
             }
 
             let url = format!("http://127.0.0.1:{PORT}");
+            // Size the window for the screen it opens on. A fixed 1280x840 window is taller than the usable area of
+            // a 1080p display at 150% scaling (1280x720 logical) and of most laptops, which pushed the player bar
+            // and the bottom of every page off-screen on Windows. Small screens get a maximised window instead.
+            let (win_w, win_h, win_min_w, win_min_h, maximize) = fit_window(app);
             let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
                 tauri::WebviewUrl::External(url.parse().expect("valid url")),
             )
             .title("Wavelength")
-            .inner_size(1280.0, 840.0)
-            .min_inner_size(900.0, 620.0)
+            .inner_size(win_w, win_h)
+            .min_inner_size(win_min_w, win_min_h)
+            .maximized(maximize)
+            .center()
             .resizable(true)
             // The app is dark by default; without this the window flashes white before the page paints, and the
             // title bar stays light. The page corrects the frame to match its theme once it loads.

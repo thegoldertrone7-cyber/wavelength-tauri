@@ -49,6 +49,8 @@ enum Kind {
     Desktop,
     AppImage,
     Package,
+    /// Installed with pacman (Arch Linux, Manjaro, EndeavourOS, CachyOS ...), from the PKGBUILD or the AUR.
+    Pacman,
     Flatpak,
 }
 
@@ -58,6 +60,7 @@ impl Kind {
             Kind::Desktop => "desktop",
             Kind::AppImage => "appimage",
             Kind::Package => "package",
+            Kind::Pacman => "pacman",
             Kind::Flatpak => "flatpak",
         }
     }
@@ -68,7 +71,7 @@ impl Kind {
         match self {
             Kind::Desktop => true,
             Kind::AppImage => appimage_writable(),
-            Kind::Package | Kind::Flatpak => false,
+            Kind::Package | Kind::Pacman | Kind::Flatpak => false,
         }
     }
 }
@@ -79,6 +82,8 @@ fn install_kind() -> Kind {
         Kind::Flatpak
     } else if std::env::var_os("APPIMAGE").is_some() {
         Kind::AppImage
+    } else if installed_by_pacman() {
+        Kind::Pacman
     } else {
         Kind::Package
     }
@@ -87,6 +92,25 @@ fn install_kind() -> Kind {
 #[cfg(not(target_os = "linux"))]
 fn install_kind() -> Kind {
     Kind::Desktop
+}
+
+/// The PKGBUILD installs the binary as /usr/bin/wavelength, which pacman owns. `/var/lib/pacman/local` only exists on
+/// Arch-based systems, and the `wavelength-*` entry in it says this very package put the binary there.
+#[cfg(target_os = "linux")]
+fn installed_by_pacman() -> bool {
+    let exe = std::env::current_exe().ok();
+    let in_usr = exe.as_deref().map_or(false, |p| p.starts_with("/usr/"));
+    if !in_usr {
+        return false;
+    }
+    std::fs::read_dir("/var/lib/pacman/local")
+        .map(|rd| {
+            rd.flatten().any(|e| {
+                let n = e.file_name().to_string_lossy().to_string();
+                n.starts_with("wavelength-") || n.starts_with("wavelength-bin-") || n.starts_with("wavelength-git-")
+            })
+        })
+        .unwrap_or(false)
 }
 
 /// An AppImage replaces itself in place, which needs write access to its folder (not true under /opt or a read-only
@@ -253,6 +277,7 @@ impl Updates {
             let msg = match install_kind() {
                 Kind::Flatpak => "This Flatpak install is updated by downloading the new Flatpak from the releases page",
                 Kind::Package => "This install came from a .deb or .rpm package. Download the newest package from the releases page",
+                Kind::Pacman => "This install is managed by pacman. Update it with your AUR helper (for example `yay -Syu wavelength`) or rebuild the package from the PKGBUILD",
                 _ => "This AppImage is in a folder Wavelength cannot write to. Move it somewhere you own (such as ~/Applications) or download the newest one",
             };
             return Err(fail(StatusCode::BAD_REQUEST, msg));

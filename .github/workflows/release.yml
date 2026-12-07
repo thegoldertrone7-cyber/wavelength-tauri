@@ -122,8 +122,30 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "v${{ needs.verify.outputs.version }}" dist/*.flatpak --clobber
 
+  # Arch Linux and Arch-based distributions (Manjaro, EndeavourOS, CachyOS ...) install with pacman. The package is built
+  # inside an official Arch container so it links against Arch's own webkit2gtk-4.1 and GStreamer.
+  arch:
+    needs: [verify, build]
+    runs-on: ubuntu-22.04
+    container: archlinux:base-devel
+    steps:
+      - name: System packages
+        run: pacman -Syu --noconfirm --needed git github-cli sudo
+      - uses: actions/checkout@v4
+      - name: Build the pacman package
+        run: |
+          git config --global --add safe.directory '*'
+          useradd -m builder
+          echo 'builder ALL=(ALL) NOPASSWD: ALL' > /etc/sudoers.d/builder
+          chown -R builder:builder "$GITHUB_WORKSPACE"
+          su builder -c "cd '$GITHUB_WORKSPACE' && bash scripts/build-arch.sh"
+      - name: Attach the package to the release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: gh release upload "v${{ needs.verify.outputs.version }}" dist/*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
+
   publish:
-    needs: [verify, build, flatpak]
+    needs: [verify, build, flatpak, arch]
     runs-on: ubuntu-22.04
     steps:
       - name: Publish the release (installed apps see it only now)

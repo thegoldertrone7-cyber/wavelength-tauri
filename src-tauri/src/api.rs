@@ -23,7 +23,7 @@ pub const LAN_PORT: u16 = 47824;
 /// UDP port the Android app broadcasts `WAVELENGTH_DISCOVER_V1` on.
 pub const DISCOVERY_PORT: u16 = 38423;
 const DISCOVERY_PROBE: &[u8] = b"WAVELENGTH_DISCOVER_V1";
-pub const VERSION: &str = "2.9.4-tauri";
+pub const VERSION: &str = "2.10.0-tauri";
 
 pub struct AppState {
     pub store: Arc<Store>,
@@ -641,62 +641,216 @@ fn resolve_stream_sync(id: &str) -> Result<String, String> {
         .ok_or_else(|| "No audio stream available".to_string())
 }
 
-/// Picture-only stream for the full-screen video mode. The sound still comes from the audio engine, so no audio track
-/// is wanted here. `?alt=1` asks for WebM instead of H.264 for webviews (WebKitGTK without libav) that cannot decode it.
+/// Picture-only video for Theatre mode. The sound still comes from the audio engine, so no audio track is wanted
+/// here. `?alt=1` asks for WebM instead of H.264 for webviews (WebKitGTK without libav) that cannot decode it.
+///
+/// The picture is downloaded once by yt-dlp into `cache/video` and then served from disk by Wavelength itself, with
+/// HTTP Range support so the webview can seek. Handing the webview a raw googlevideo URL (the old behaviour) fails
+/// on many systems: those URLs are bound to the client that asked for them and answer 403 to anything else.
 async fn video(
     State(st): State<Arc<AppState>>,
     AxPath(id): AxPath<String>,
     Query(q): Query<HashMap<String, String>>,
+    headers: HeaderMap,
 ) -> ApiResult<Response> {
     if id.len() > 32 || !id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_') {
         return Err(bad("Not a video id"));
     }
     let alt = q.get("alt").map_or(false, |v| v == "1");
-    let key = format!("v{}:{id}", if alt { "w" } else { "m" });
-    if let Ok(cache) = st.stream_cache.lock() {
-        if let Some((at, url)) = cache.get(&key) {
-            if at.elapsed() < Duration::from_secs(3 * 3600) {
-                return Ok(Redirect::temporary(url).into_response());
-            }
-        }
+    let dir = st.store.dir.join("cache/video");
+    let stem = format!("{id}{}", if alt { "_w" } else { "_m" });
+    if let Some(hit) = find_video(&dir, &stem) {
+        return serve_video_file(hit, &headers).await;
     }
-    let lookup = id.clone();
-    let _slot = st.ytdlp.acquire().await.map_err(|e| bad(e.to_string()))?;
-    let url = tokio::task::spawn_blocking(move || resolve_video_sync(&lookup, alt))
-        .await
-        .map_err(|e| bad(e.to_string()))?
-        .map_err(bad)?;
-    if let Ok(mut cache) = st.stream_cache.lock() {
-        cache.insert(key, (Instant::now(), url.clone()));
+    // The webview asks for a video in several overlapping requests. Only the first one downloads; the others wait
+    // here and then find the finished file.
+    let lock = video_lock(&stem);
+    let _guard = lock.lock().await;
+    if let Some(hit) = find_video(&dir, &stem) {
+        return serve_video_file(hit, &headers).await;
     }
-    Ok(Redirect::temporary(&url).into_response())
+    let path = {
+        let _slot = st.ytdlp.acquire().await.map_err(|e| bad(e.to_string()))?;
+        let (d, i, s) = (dir.clone(), id.clone(), stem.clone());
+        tokio::task::spawn_blocking(move || download_video_sync(&d, &i, &s, alt))
+            .await
+            .map_err(|e| bad(e.to_string()))?
+            .map_err(bad)?
+    };
+    let (d, keep) = (dir.clone(), path.clone());
+    let _ = tokio::task::spawn_blocking(move || prune_video_cache(&d, &keep)).await;
+    serve_video_file(path, &headers).await
+}
+
+static VIDEO_LOCKS: std::sync::OnceLock<Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>> =
+    std::sync::OnceLock::new();
+
+fn video_lock(key: &str) -> Arc<tokio::sync::Mutex<()>> {
+    let map = VIDEO_LOCKS.get_or_init(|| Mutex::new(HashMap::new()));
+    let mut guard = map.lock().unwrap_or_else(|e| e.into_inner());
+    guard
+        .entry(key.to_string())
+        .or_insert_with(|| Arc::new(tokio::sync::Mutex::new(())))
+        .clone()
 }
 
 fn video_format(alt: bool) -> &'static str {
-    // 720p is plenty for a framed player and keeps the download small; muxed formats are the last resort.
+    // 720p keeps the download small and is plenty behind the Theatre mode glass; muxed formats are the last resort.
     if alt {
         "bv*[height<=720][ext=webm]/bv*[height<=720][vcodec^=vp9]/bv*[height<=720]/b[height<=720]"
     } else {
-        "bv*[height<=720][ext=mp4][vcodec^=avc1]/bv*[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]"
+        "bv*[height<=720][ext=mp4][vcodec^=avc1]/bv*[height<=720][ext=mp4]/b[height<=720][ext=mp4]/bv*[height<=720]/b[height<=720]"
     }
 }
 
-fn resolve_video_sync(id: &str, alt: bool) -> Result<String, String> {
-    let out = run_ytdlp(
-        &[
-            "-g".into(),
-            "--no-warnings".into(),
-            "--no-playlist".into(),
-            "-f".into(),
-            video_format(alt).into(),
-            format!("https://www.youtube.com/watch?v={id}"),
-        ],
-        Duration::from_secs(30),
-    )?;
-    out.lines()
-        .find(|l| l.starts_with("http"))
-        .map(|s| s.trim().to_string())
-        .ok_or_else(|| "No video stream available".to_string())
+/// A finished download for `stem`, ignoring yt-dlp's temporary files.
+fn find_video(dir: &std::path::Path, stem: &str) -> Option<PathBuf> {
+    let prefix = format!("{stem}.");
+    for entry in std::fs::read_dir(dir).ok()?.flatten() {
+        let path = entry.path();
+        let name = path.file_name()?.to_string_lossy().to_string();
+        let ext = path.extension()?.to_string_lossy().to_ascii_lowercase();
+        if name.starts_with(&prefix) && matches!(ext.as_str(), "mp4" | "webm" | "m4v" | "mkv") {
+            if entry.metadata().map(|m| m.len() > 0).unwrap_or(false) {
+                return Some(path);
+            }
+        }
+    }
+    None
+}
+
+fn download_video_sync(dir: &std::path::Path, id: &str, stem: &str, alt: bool) -> Result<PathBuf, String> {
+    std::fs::create_dir_all(dir).map_err(|e| format!("video cache: {e}"))?;
+    let template = dir.join(format!("{stem}.%(ext)s"));
+    let out = crate::tools::command(ytdlp_bin())
+        .args([
+            "-f",
+            video_format(alt),
+            "--no-playlist",
+            "--no-warnings",
+            "--no-mtime",
+            "--socket-timeout",
+            "20",
+            "--concurrent-fragments",
+            "4",
+            "-o",
+        ])
+        .arg(&template)
+        .arg(format!("https://www.youtube.com/watch?v={id}"))
+        .output()
+        .map_err(|e| format!("yt-dlp: {e}"))?;
+    if !out.status.success() {
+        return Err(String::from_utf8_lossy(&out.stderr)
+            .lines()
+            .rev()
+            .find(|l| !l.trim().is_empty())
+            .unwrap_or("yt-dlp could not download the video")
+            .trim_start_matches("ERROR: ")
+            .to_string());
+    }
+    find_video(dir, stem).ok_or_else(|| "yt-dlp finished without a video file".to_string())
+}
+
+/// Keeps the video cache small: the ten most recently written files stay, older ones go.
+fn prune_video_cache(dir: &std::path::Path, keep: &std::path::Path) {
+    let Ok(rd) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = rd
+        .flatten()
+        .filter_map(|e| {
+            let m = e.metadata().ok()?;
+            if !m.is_file() {
+                return None;
+            }
+            Some((m.modified().ok()?, e.path()))
+        })
+        .collect();
+    files.sort_by(|a, b| b.0.cmp(&a.0));
+    for (_, p) in files.into_iter().skip(10) {
+        if p != keep {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+}
+
+/// One `bytes=a-b`, `bytes=a-` or `bytes=-n` range, clamped to the file.
+fn parse_byte_range(header: &str, len: u64) -> Option<(u64, u64)> {
+    let spec = header.trim().strip_prefix("bytes=")?.split(',').next()?.trim();
+    let (a, b) = spec.split_once('-')?;
+    if a.is_empty() {
+        let n: u64 = b.parse().ok()?;
+        if n == 0 {
+            return None;
+        }
+        let n = n.min(len);
+        return Some((len - n, len - 1));
+    }
+    let start: u64 = a.parse().ok()?;
+    if start >= len {
+        return None;
+    }
+    let end = if b.is_empty() { len - 1 } else { b.parse::<u64>().ok()?.min(len - 1) };
+    if end < start {
+        None
+    } else {
+        Some((start, end))
+    }
+}
+
+async fn serve_video_file(path: PathBuf, headers: &HeaderMap) -> ApiResult<Response> {
+    use tokio::io::{AsyncReadExt, AsyncSeekExt};
+    let mut file = tokio::fs::File::open(&path).await.map_err(|e| bad(e.to_string()))?;
+    let len = file.metadata().await.map_err(|e| bad(e.to_string()))?.len();
+    if len == 0 {
+        return Err(bad("Empty video file"));
+    }
+    let mime = match path.extension().and_then(|e| e.to_str()).map(|e| e.to_ascii_lowercase()).as_deref() {
+        Some("webm") => "video/webm",
+        Some("mkv") => "video/x-matroska",
+        _ => "video/mp4",
+    };
+    let wanted = headers.get(header::RANGE).and_then(|v| v.to_str().ok());
+    let (status, start, end) = match wanted {
+        Some(h) => match parse_byte_range(h, len) {
+            Some((s, e)) => (StatusCode::PARTIAL_CONTENT, s, e),
+            None => {
+                return Ok(Response::builder()
+                    .status(StatusCode::RANGE_NOT_SATISFIABLE)
+                    .header(header::CONTENT_RANGE, format!("bytes */{len}"))
+                    .body(axum::body::Body::empty())
+                    .map_err(|e| bad(e.to_string()))?);
+            }
+        },
+        None => (StatusCode::OK, 0, len - 1),
+    };
+    if start > 0 {
+        file.seek(std::io::SeekFrom::Start(start)).await.map_err(|e| bad(e.to_string()))?;
+    }
+    let body = axum::body::Body::from_stream(tokio_util::io::ReaderStream::new(file.take(end - start + 1)));
+    let mut res = Response::builder()
+        .status(status)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::ACCEPT_RANGES, "bytes")
+        .header(header::CONTENT_LENGTH, (end - start + 1).to_string())
+        .header(header::CACHE_CONTROL, "private, max-age=3600");
+    if status == StatusCode::PARTIAL_CONTENT {
+        res = res.header(header::CONTENT_RANGE, format!("bytes {start}-{end}/{len}"));
+    }
+    res.body(body).map_err(|e| bad(e.to_string()))
+}
+
+#[cfg(test)]
+mod video_tests {
+    use super::parse_byte_range;
+    #[test]
+    fn ranges() {
+        assert_eq!(parse_byte_range("bytes=0-", 100), Some((0, 99)));
+        assert_eq!(parse_byte_range("bytes=10-19", 100), Some((10, 19)));
+        assert_eq!(parse_byte_range("bytes=90-500", 100), Some((90, 99)));
+        assert_eq!(parse_byte_range("bytes=-10", 100), Some((90, 99)));
+        assert_eq!(parse_byte_range("bytes=100-", 100), None);
+        assert_eq!(parse_byte_range("bytes=20-10", 100), None);
+        assert_eq!(parse_byte_range("items=1-2", 100), None);
+    }
 }
 
 /// The page tells the shell whether it is light or dark so the window frame matches.

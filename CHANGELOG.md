@@ -1,5 +1,30 @@
 # Changelog
 
+## 2.10.0
+
+**Theatre mode**
+- The full-screen player is now a **Theatre**: the music video or blurred cover fills the window behind a 3D glass scene
+  with a large clock, the upcoming queue on the left, synced lyrics on the right, and the cover plus transport controls
+  in the centre. Everything tilts gently toward the mouse and the controls fade away while the music plays.
+- The layout is built on a grid that scales with the window, so it stays on screen on small, short and unusually shaped
+  displays; the least important panels drop away first.
+- **Video is remembered and cached.** Theatre keeps the picture in sync with the audio, remembers whether you left video
+  on, and downloads the picture once into the local cache instead of handing the webview a short-lived YouTube URL.
+  Seeking works through HTTP Range requests, and the cache keeps the ten most recent videos.
+- **3D tilt** and **lyrics in Theatre** can be turned off in Settings, and Reduce Motion turns the tilt off everywhere.
+- The visualizer now sits along the bottom of Theatre mode, with Small, Medium and Large sizes; the old "full screen"
+  visualizer size is retired.
+
+**Windows**
+- **Window fits the screen.** Wavelength now opens at a size that fits the usable area of the primary display, and starts
+  maximised on smaller or scaled displays, so the player bar and page bottoms are no longer pushed off-screen.
+
+**Linux**
+- **Arch Linux support.** Arch, Manjaro, EndeavourOS, CachyOS and other pacman distributions can build and install the
+  new `PKGBUILD` (or use the AUR). The updater recognises a pacman-managed install and explains how to update it instead
+  of trying to replace a package-owned binary.
+- Theatre's video error message now names the exact GStreamer packages for Arch and Debian/Ubuntu.
+
 ## 2.9.9
 
 **Windows 11**

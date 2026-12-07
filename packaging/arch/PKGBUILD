@@ -1,0 +1,57 @@
+# Maintainer: Wavelength <https://github.com/thegoldertrone7-cyber/wavelength-tauri>
+#
+# Release PKGBUILD (the one to publish on the AUR). It builds the tagged source tarball.
+# To build from a checkout of this repository instead, use PKGBUILD.local:
+#     makepkg -p PKGBUILD.local -si        (or: bash scripts/build-arch.sh)
+pkgname=wavelength
+pkgver=2.10.0
+pkgrel=1
+pkgdesc='Free, ad-free music player with native audio, synced lyrics and a 3D Theatre mode'
+arch=('x86_64' 'aarch64')
+url='https://github.com/thegoldertrone7-cyber/wavelength-tauri'
+license=('custom')
+depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'gst-plugins-base' 'gst-plugins-good' 'gst-plugins-bad' 'gst-libav'
+         'yt-dlp' 'ffmpeg')
+makedepends=('cargo' 'pkgconf')
+optdepends=('xdg-desktop-portal: file pickers and Wayland integration'
+            'pipewire-pulse: audio output through PipeWire')
+options=('!lto')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
+        'wavelength.desktop')
+# Run `updpkgsums` after bumping pkgver.
+sha256sums=('SKIP'
+            'SKIP')
+
+prepare() {
+  cd "$srcdir/wavelength-tauri-$pkgver/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$srcdir/wavelength-tauri-$pkgver/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  # No Tauri CLI is needed: the interface is plain files that the app serves itself, so a normal release build is
+  # the whole job.
+  cargo build --release --frozen
+}
+
+check() {
+  cd "$srcdir/wavelength-tauri-$pkgver/src-tauri"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo test --release --frozen
+}
+
+package() {
+  cd "$srcdir/wavelength-tauri-$pkgver"
+  install -Dm755 src-tauri/target/release/wavelength "$pkgdir/usr/bin/wavelength"
+  # The app looks for its interface in <exe dir>/../lib/Wavelength/public, the same layout the .deb and Flatpak use.
+  install -d "$pkgdir/usr/lib/Wavelength"
+  cp -a public "$pkgdir/usr/lib/Wavelength/public"
+  install -Dm644 "$srcdir/wavelength.desktop" "$pkgdir/usr/share/applications/app.wavelength.music.desktop"
+  install -Dm644 src-tauri/icons/32x32.png "$pkgdir/usr/share/icons/hicolor/32x32/apps/app.wavelength.music.png"
+  install -Dm644 src-tauri/icons/128x128.png "$pkgdir/usr/share/icons/hicolor/128x128/apps/app.wavelength.music.png"
+  install -Dm644 src-tauri/icons/128x128@2x.png "$pkgdir/usr/share/icons/hicolor/256x256/apps/app.wavelength.music.png"
+  install -Dm644 src-tauri/icons/icon.png "$pkgdir/usr/share/icons/hicolor/512x512/apps/app.wavelength.music.png"
+}

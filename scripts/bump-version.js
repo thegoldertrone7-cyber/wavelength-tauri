@@ -15,4 +15,5 @@ json('package.json'); json('src-tauri/tauri.conf.json');
 edit('src-tauri/Cargo.toml', s => s.replace(/^version = "[^"]+"/m, `version = "${v}"`));
 edit('src-tauri/src/api.rs', s => s.replace(/pub const VERSION: &str = "[^"]+-tauri";/, `pub const VERSION: &str = "${v}-tauri";`));
 edit('src-tauri/Cargo.lock', s => s.replace(/(name = "wavelength"\nversion = ")[^"]+(")/, `$1${v}$2`));
+for (const f of ['packaging/arch/PKGBUILD', 'packaging/arch/PKGBUILD.local']) edit(f, s => s.replace(/^pkgver=.*$/m, `pkgver=${v}`).replace(/^pkgrel=.*$/m, 'pkgrel=1'));
 console.log('\nNext: add a "## ' + v + '" section to CHANGELOG.md, commit, then: git tag v' + v + ' && git push --tags');
