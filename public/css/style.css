@@ -2147,7 +2147,7 @@ html .np .x{position:absolute;top:max(clamp(10px,1.8vmin,22px),var(--safe-top));
   width:clamp(34px,5vmin,44px);height:clamp(34px,5vmin,44px);background:var(--card);border:1px solid var(--line);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);transition:opacity .5s,background .25s,transform .5s var(--spring)}
 html .np .np-vid-msg{position:absolute;left:max(var(--th-pad),env(safe-area-inset-left));top:max(clamp(12px,2vmin,24px),var(--safe-top));right:auto;bottom:auto;z-index:8;
-  max-width:min(60vw,520px);padding:7px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font:500 11px/1.4 var(--font-m);color:var(--text2);
+  pointer-events:none;max-width:min(60vw,520px);padding:7px 14px;border-radius:999px;background:var(--card);border:1px solid var(--line);font:500 11px/1.4 var(--font-m);color:var(--text2);
   backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px)}
 html .np .np-vid-msg:empty{display:none}
 

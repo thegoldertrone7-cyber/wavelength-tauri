@@ -4,7 +4,7 @@
 # To build from a checkout of this repository instead, use PKGBUILD.local:
 #     makepkg -p PKGBUILD.local -si        (or: bash scripts/build-arch.sh)
 pkgname=wavelength
-pkgver=2.10.0
+pkgver=2.10.1
 pkgrel=1
 pkgdesc='Free, ad-free music player with native audio, synced lyrics and a 3D Theatre mode'
 arch=('x86_64' 'aarch64')

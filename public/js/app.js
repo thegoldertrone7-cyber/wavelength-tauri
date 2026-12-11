@@ -1388,6 +1388,32 @@ function sortTracks(list, key = S.settings.plSort || 'added') {
    also re-applied whenever songs arrive from search, radio or a sync. */
 const SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2];
 const ovKey = t => uid(t);
+const ovHas = e => ['title', 'artist', 'art', 'intro', 'outro'].some(k => e[k] != null);
+/* "1:23" or "83" → seconds. Empty is 0 (not set); anything else is NaN. */
+function parseClock(v) {
+  v = String(v || '').trim(); if (!v) return 0;
+  const m = /^(?:(\d+):(?=\d{1,2}(?:\.\d+)?$))?(\d+(?:\.\d+)?)$/.exec(v);
+  return m ? (+m[1] || 0) * 60 + +m[2] : NaN;
+}
+const showClock = s => s > 0 ? `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}` : '';
+/* Your own start and end points for a song. */
+const trimFor = t => t && (S.overrides[uid(t)] || (t.ytId && Object.values(S.overrides).find(e => e.yt === t.ytId))) || null;
+const TRIM = { tok: -1, last: 0 };
+function trimTick() {
+  const e = trimFor(R.cur), c = audio.currentTime || 0;
+  if (audio.paused) return;
+  if (TRIM.tok !== playTok) {
+    if (c <= 0) return;
+    TRIM.tok = playTok; TRIM.last = c;
+    if (e && e.intro > c + 0.5) { TRIM.last = e.intro; audio.currentTime = e.intro; }
+    return;
+  }
+  const last = TRIM.last; TRIM.last = c;
+  // Only when playback runs into the point, so seeking past it still lets you hear the rest.
+  if (!e || !e.outro || last >= e.outro || c < e.outro || c - last > 3) return;
+  TRIM.tok = -1;
+  audio.pause(); onEnded();
+}
 function ovApply(list) {
   const ov = S.overrides, keys = Object.keys(ov || {});
   if (!keys.length || !Array.isArray(list)) return list;
@@ -1448,19 +1474,20 @@ function editSong(t) {
   modal(`<div class="eyebrow">Edit song</div><h3 class="imp-title">Song details</h3>
     <div class="se-top"><div class="se-art" id="se-art">${art({ art: SE.art })}</div>
       <div class="se-tools"><button class="btn sm" data-act="se-pick">${I.image}Upload image</button>
-        <button class="btn sm" data-act="se-orig-art">Original image</button>
         <button class="btn sm" data-act="se-no-art">No image</button>
         ${t.spId || t.spArt ? '<button class="btn sm" data-act="se-spotify">Spotify image</button>' : ''}</div></div>
     <div class="se-lbl"><label class="set-label" for="se-title">Title</label><button class="lnk" data-act="se-reset-field" data-f="title">Reset title</button></div>
     <input class="inp" id="se-title" value="${esc(SE.title)}" autocomplete="off" maxlength="200">
     <div class="se-lbl"><label class="set-label" for="se-artist">Artist</label><button class="lnk" data-act="se-reset-field" data-f="artist">Reset artist</button></div>
     <input class="inp" id="se-artist" value="${esc(SE.artist)}" autocomplete="off" maxlength="200">
-    <label class="set-label" for="se-art-url">Image link</label>
+    <div class="se-lbl"><label class="set-label" for="se-art-url">Image link</label><button class="lnk" data-act="se-orig-art">Reset cover art</button></div>
     <input class="inp" id="se-art-url" value="${esc(u)}" placeholder="Paste an image link, or upload one above" autocomplete="off" spellcheck="false">
+    ${['intro', 'outro'].map(f => { const name = f === 'intro' ? 'intro' : 'ending'; return `<div class="se-lbl"><label class="set-label" for="se-${f}">${f === 'intro' ? 'Intro: start the song at' : 'Ending: stop the song at'}</label><span>${R.cur && uid(R.cur) === key ? `<button class="lnk" data-act="se-now" data-f="${f}">Use current time</button> ` : ''}<button class="lnk" data-act="se-reset-field" data-f="${f}">Reset ${name}</button></span></div>
+    <input class="inp" id="se-${f}" value="${showClock(e && e[f])}" placeholder="m:ss (empty plays the original ${name})" autocomplete="off" inputmode="text">`; }).join('')}
     <div class="se-lbl"><label class="set-label" for="se-lyrics">Lyrics transcript</label><button class="lnk" data-act="se-lyrics-clear">Remove transcript</button></div>
     <textarea class="inp se-lyrics" id="se-lyrics" rows="6" spellcheck="false" placeholder="Type or paste the lyrics for this song. Start lines with [mm:ss.xx] (for example [01:12.50]) to make them scroll in time; without time stamps they show as plain text.">${esc(SE.lyrics)}</textarea>
     <p class="mut se-note" id="se-ly-note"></p>
-    <p class="mut se-note">Changes apply everywhere this song appears on this device. Reset title, artist or the image on its own, or restore everything at once.</p>
+    <p class="mut se-note">Changes apply everywhere this song appears on this device. Reset title, artist, image, intro or ending on its own (then Save), or restore everything at once.</p>
     <div class="acts end">${e ? '<button class="btn dng" data-act="se-reset">Restore all original details</button>' : ''}<button class="btn" data-act="close-modal">Cancel</button><button class="btn solid" data-act="se-save">Save</button></div>`, 'song-edit');
   seLyricsNote();
   const ly = $('#se-lyrics'); if (ly) ly.addEventListener('input', seLyricsNote);
@@ -1479,6 +1506,7 @@ function seResetField(f) {
   if (!SE) return;
   if (f === 'title') { const el = $('#se-title'); if (el) el.value = SE.orig.title || ''; }
   else if (f === 'artist') { const el = $('#se-artist'); if (el) el.value = SE.orig.artist || ''; }
+  else if (f === 'intro' || f === 'outro') { const el = $('#se-' + f); if (el) el.value = ''; }
   seFocus();
 }
 
@@ -1489,6 +1517,9 @@ function seSave() {
   if (!SE) return;
   const title = ($('#se-title')?.value || '').trim(), artist = ($('#se-artist')?.value || '').trim();
   if (!title) return toast('A song needs a title');
+  const intro = parseClock($('#se-intro')?.value), outro = parseClock($('#se-outro')?.value);
+  if (Number.isNaN(intro) || Number.isNaN(outro)) return toast('Write times as m:ss, for example 0:15');
+  if (outro && outro <= intro) return toast('The ending has to come after the intro');
   // Transcript first: it is stored apart from the other details, so saving it never touches titles, artists or covers.
   const lyText = ($('#se-lyrics')?.value || '').replace(/\r\n/g, '\n').trim();
   S.lyricsCustom = S.lyricsCustom || {};
@@ -1505,7 +1536,9 @@ function seSave() {
   if (to.title !== o.title) e.title = to.title;
   if (to.artist !== o.artist) e.artist = to.artist;
   if ((to.art || '') !== (o.art || '')) e.art = to.art;
-  const changed = e.title != null || e.artist != null || e.art != null;
+  if (intro) e.intro = intro;
+  if (outro) e.outro = outro;
+  const changed = ovHas(e);
   const before = { title: SE.had ? (SE.had.title ?? o.title) : o.title, artist: SE.had ? (SE.had.artist ?? o.artist) : o.artist, art: SE.had ? (SE.had.art ?? o.art) : o.art };
   if (changed) S.overrides[key] = e; else delete S.overrides[key];
   ovWrite(key, SE.yt, { title: to.title, artist: to.artist, art: to.art });
@@ -1522,9 +1555,9 @@ const SE_yt = (prev, e) => (prev && prev.yt) || e.yt || '';
 /* ═════════ reset edited song details ═════════
    Every edit stores the original next to it (S.overrides[key].o), so a kind of edit can be taken back on its own —
    titles, artists or cover art — or all of them at once. The page shows what would change, and every reset can be undone. */
-const OV_KINDS = { title: 'titles', artist: 'artists', art: 'cover art' };
+const OV_KINDS = { title: 'titles', artist: 'artists', art: 'cover art', intro: 'intros', outro: 'endings' };
 function ovCounts() {
-  const c = { title: 0, artist: 0, art: 0, songs: 0 };
+  const c = { title: 0, artist: 0, art: 0, intro: 0, outro: 0, songs: 0 };
   for (const e of Object.values(S.overrides || {})) {
     let any = false;
     for (const k of Object.keys(OV_KINDS)) if (e && e[k] != null) { c[k]++; any = true; }
@@ -1546,11 +1579,11 @@ function ovReset(kinds) {
     if (!Object.keys(back).length) continue;
     n++;
     ovWrite(key, e.yt, back);
-    if (e.title == null && e.artist == null && e.art == null) delete S.overrides[key];
+    if (!ovHas(e)) delete S.overrides[key];
   }
-  if (!n) return toast(`No edited ${kinds.length === 3 ? 'details' : OV_KINDS[kinds[0]]} to reset`);
+  if (!n) return toast(`No edited ${kinds.length > 1 ? 'details' : OV_KINDS[kinds[0]]} to reset`);
   afterSongEdit();
-  const what = kinds.length === 3 ? 'edited details' : OV_KINDS[kinds[0]];
+  const what = kinds.length > 1 ? 'edited details' : OV_KINDS[kinds[0]];
   undoable(`Reset ${what} on ${plural(n, 'song')}`, () => {
     S.overrides = snap; ovApplyAll(); afterSongEdit();
   }, () => { for (const u of gone) { const still = Object.values(S.overrides).some(e => e.art === u); if (!still) delCover(u); } });
@@ -1559,7 +1592,8 @@ function editsBoxHTML() {
   const c = ovCounts(), none = !c.songs;
   return `<div class="box rise" style="--i:3" id="set-edits"><h2>Edited song details</h2>
     <p class="mut">Change a song's title, artist, cover or lyrics from its menu → Edit details; each field has its own reset there. This puts every edited song back at once.</p>
-    <div class="line"><div><div class="l">Reset all edits</div><div class="s">${none ? 'No edited songs' : `${plural(c.songs, 'edited song')}: ${plural(c.title, 'title')}, ${plural(c.artist, 'artist')}, ${plural(c.art, 'cover')}. Your typed lyrics are kept.`}</div></div><button class="btn dng" data-act="ov-reset" data-k="all"${none ? ' disabled' : ''}>Reset all</button></div>
+    <div class="line"><div><div class="l">Reset all edits</div><div class="s">${none ? 'No edited songs' : `${plural(c.songs, 'edited song')}: ${plural(c.title, 'title')}, ${plural(c.artist, 'artist')}, ${plural(c.art, 'cover')}, ${plural(c.intro, 'intro')}, ${plural(c.outro, 'ending')}. Your typed lyrics are kept.`}</div></div><button class="btn dng" data-act="ov-reset" data-k="all"${none ? ' disabled' : ''}>Reset all</button></div>
+    <div class="line"><div><div class="l">Reset one kind</div><div class="s">Leaves your other edits alone.</div></div><div class="acts">${Object.entries(OV_KINDS).map(([k, l]) => `<button class="btn sm" data-act="ov-reset" data-k="${k}"${c[k] ? '' : ' disabled'}>${l[0].toUpperCase() + l.slice(1)}</button>`).join('')}</div></div>
   </div>`;
 }
 function songRestore(key) {
@@ -3292,6 +3326,7 @@ async function trackSrc(t, attempt = 0, preload = false) {
 
 function cancelPrepared() {
   clearTimeout(prepareTimer);
+  prepareTok++;
   if (!preparedNext) return;
   const p = preparedNext; preparedNext = null;
   try { p.el.pause(); } catch {}
@@ -3413,8 +3448,10 @@ function refreshQueue() {
   schedulePrepare(300);
 }
 
-function prepareNext() {
+let prepareTok = 0;
+async function prepareNext() {
   cancelPrepared();
+  const mine = ++prepareTok;
   if (NATIVE) return;
   if ((!S.settings.gapless && !poorNet()) || !R.cur || R.repeat === 2) return;
   const idx = peekNextIdx(), t = R.queue[idx];
@@ -3430,7 +3467,11 @@ function prepareNext() {
   // This is a short buffer, not a full download. The stream proxy sends only
   // the ranges the media element asks for.
   try { el.pause(); el.removeAttribute('src'); el.load(); } catch {}
-  el.src = trackSrc(t, 0, true);
+  let src;
+  try { src = await trackSrc(t, 0, true); } catch { return; }
+  // The song, queue or spare player may have changed while the address was being fetched.
+  if (!src || mine !== prepareTok || el !== spareAudio || R.queue[idx] !== t) return;
+  el.src = src;
   el.preload = 'auto';
   try { el.load(); } catch {}
   preparedNext = { el, uid: uid(t), idx, t };
@@ -3991,7 +4032,7 @@ for (const el of audioEls) {
     setPlaying(false);
     skipBroken('Skipping "' + (R.cur && R.cur.title || 'this track') + '" after a playback error');
   });
-  el.addEventListener('timeupdate', () => { if (el === audio && !R.seeking) queueTime(); });
+  el.addEventListener('timeupdate', () => { if (el === audio && !R.seeking) { trimTick(); queueTime(); } });
   el.addEventListener('loadedmetadata', () => { if (el === audio) { uiTime(); smartRebuild(); } });
   el.addEventListener('seeking', () => { if (el === audio) smartSeeking(); });
   el.addEventListener('stalled',  () => { if (el === audio) console.warn('[audio] stalled'); });
@@ -4353,14 +4394,21 @@ function toggleNP(force) {
    frame that takes its colours, dots and corner shape from the current theme, and it follows the audio clock: a drift
    over 0.4 s is a hard seek, a smaller drift is closed by nudging the playback rate for a moment. */
 const VID = { id: '', alt: false, timer: 0 };
-const vidWanted = () => !!(S.settings.npVideo && R.cur && R.cur.ytId && !R.cur.localId && npIsOpen());
-const vidMsg = t => { const m = $('#np-vid-msg'); if (m) { m.textContent = t || ''; m.style.display = t ? '' : 'none'; } };
+const vidWanted = () => !!(!NATIVE && S.settings.npVideo && R.cur && R.cur.ytId && !R.cur.localId && npIsOpen());
+let vidMsgT = 0;
+const vidMsg = t => {
+  const m = $('#np-vid-msg'); if (!m) return;
+  clearTimeout(vidMsgT);
+  m.textContent = t || ''; m.style.display = t ? '' : 'none';
+  if (t) vidMsgT = setTimeout(() => vidMsg(''), 8000);   // a notice, not a fixture
+};
 function vidStop() {
   clearInterval(VID.timer); VID.timer = 0;
   const v = $('#np-vid'); VID.id = '';
   $('#np').classList.remove('video-ready');
   if (!v) return;
   v.onerror = null; v.onloadeddata = null;
+  vidMsg('');
   try { v.pause(); v.removeAttribute('src'); v.load(); } catch {}
 }
 /* What the webview can decode decides which stream to ask for. WebKitGTK without GStreamer's libav cannot play
@@ -4410,7 +4458,7 @@ function vidSync() {
   const np = $('#np'), box = $('#np-video'); if (!np || !box) return;
   const can = !!(R.cur && R.cur.ytId && !R.cur.localId), want = vidWanted();
   const b = $('#b-video');
-  if (b) { b.style.display = can || !R.cur ? '' : 'none'; b.classList.toggle('solid', !!S.settings.npVideo); b.textContent = S.settings.npVideo ? 'Hide video' : 'Video'; }
+  if (b) { b.style.display = !NATIVE && (can || !R.cur) ? '' : 'none'; b.classList.toggle('solid', !!S.settings.npVideo); b.textContent = S.settings.npVideo ? 'Hide video' : 'Video'; }
   np.classList.toggle('video-on', want);
   np.classList.toggle('video-big', want && !!S.settings.npVideoBig);
   if (!want) { if (VID.id) vidStop(); return; }
@@ -5128,7 +5176,7 @@ const acts = {
     nav('recap/' + f(from) + '~' + f(to));
   },
   'upd-check': () => updLoad(true),
-  'ov-reset': el => ovReset(el.dataset.k === 'all' ? ['title', 'artist', 'art'] : [el.dataset.k]),
+  'ov-reset': el => ovReset(el.dataset.k === 'all' ? Object.keys(OV_KINDS) : [el.dataset.k]),
   'upd-install': async () => { await updDownload(); },
   'upd-now': async () => { if (await updDownload()) await updRestart(); },
   'upd-restart': async () => { await updRestart(); },
@@ -5329,6 +5377,7 @@ const acts = {
   'se-save': seSave,
   'se-reset': () => { if (SE) songRestore(SE.key); },
   'se-reset-field': el => seResetField(el.dataset.f),
+  'se-now': el => { const i = $('#se-' + el.dataset.f); if (SE && i) i.value = showClock(Math.max(1, audio.currentTime || 0)); },
   'se-lyrics-clear': () => { const ta = $('#se-lyrics'); if (ta) { ta.value = ''; seLyricsNote(); } },
   plmore: playlistMore,
   resume: () => { if (R.cur && audio.paused) togglePlay(); },

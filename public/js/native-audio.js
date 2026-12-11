@@ -292,7 +292,8 @@
         getStatus(true).then(function (s) {
           if (!s) return;
           var mine = !s.channel || s.channel === self.channel;
-          if (!mine) return;
+          // A status that still describes the previous song must not end or fail this one.
+          if (!mine || s.src !== self._src) return;
           var dur = Number(s.duration) || 0;
           if (dur > 0 && Math.abs(dur - self._dur) > 0.2) {
             var first = self._dur === 0;
@@ -323,7 +324,10 @@
           if (s.error) {
             self._err = { code: 4, message: s.error };
             self._paused = true;
+            clearInterval(self._timer);
+            self._timer = null;
             self.dispatchEvent(new Event('error'));
+            return;
           }
           if (s.ended && !self._ended) {
             self._ended = true;

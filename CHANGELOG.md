@@ -1,5 +1,26 @@
 # Changelog
 
+## 2.10.1
+
+**Playback**
+- **Gapless hand-offs are reliable.** Preparing the next song can no longer attach the wrong stream, or start it after you
+  have skipped, paused or changed the queue while it was being fetched.
+- **Android audio.** The player ignores player status that still describes the previous track and stops polling when a
+  stream fails, so stale state no longer ends a new song or marks it broken.
+- **A new song starts cleanly.** The desktop engine releases the previous song's player before the next file is prepared,
+  so an empty queue is no longer read as the new song having finished.
+
+**Theatre**
+- The video notice is click-through and clears itself after a few seconds, so it cannot block the player on touch
+  screens; the video toggle is hidden on platforms without video (Android).
+
+**Editing**
+- **Intro and ending.** Edit song now has "Intro: start the song at" and "Ending: stop the song at" fields, written as
+  m:ss. Playback starts at the intro and stops when it reaches the ending; seeking past the ending still plays the rest.
+- Use current time fills either field from the playhead, and Reset intro or Reset ending clears one on its own.
+- Settings → Edited song details now lists and resets intros and endings together with titles, artists and covers,
+  including a Reset one kind row.
+
 ## 2.10.0
 
 **Theatre mode**

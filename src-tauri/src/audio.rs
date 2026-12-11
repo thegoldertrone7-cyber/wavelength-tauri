@@ -346,6 +346,10 @@ fn audio_thread(
                         s.duration = 0.0;
                     }
                     want_play = true;
+                    // Drop the previous song's player now. If it stayed while the new file downloads, its empty
+                    // queue would be read as the new song having finished.
+                    sink = None;
+                    started = false;
                     if let Some(path) = prepared_paths.get(&src).cloned() {
                         start_sink(&handle, &mut sink, &mut started, &path, &tap, &status, &mut volume, &mut rate);
                     } else if inflight.insert(src.clone()) {

@@ -144,7 +144,11 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: gh release upload "v${{ needs.verify.outputs.version }}" dist/*.pkg.tar.zst --repo "$GITHUB_REPOSITORY" --clobber
 
+  # A tag builds and uploads everything but stops at a draft so the release can be reviewed first.
+  # Publish deliberately with `gh release edit vX.Y.Z --draft=false --latest` (or run this workflow
+  # manually, which rebuilds first).
   publish:
+    if: github.event_name == 'workflow_dispatch'
     needs: [verify, build, flatpak, arch]
     runs-on: ubuntu-22.04
     steps:
