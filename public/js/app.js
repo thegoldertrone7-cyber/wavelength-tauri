@@ -1291,7 +1291,13 @@ function setDm(playing) {
 }
 
 /* ═════════ builders ═════════ */
-const art = (t, c = '') => `<div class="art ${c}">${t && t.art ? `<img src="${esc(t.art)}" loading="lazy" decoding="async" fetchpriority="low" draggable="false" alt="" onerror="this.remove()">` : ''}<span class="art-d"></span></div>`;
+/* Linux: cover art goes through the core (/api/art), which downloads and caches it. Same host list as art.rs. */
+function artSrc(u) {
+  u = String(u || '');
+  return window.__WL_NATIVE_AUDIO__ && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /^https:\/\/([\w-]+\.)*(ytimg\.com|googleusercontent\.com|ggpht\.com|scdn\.co)\//i.test(u)
+    ? '/api/art?u=' + encodeURIComponent(u) : u;
+}
+const art = (t, c = '') => `<div class="art ${c}">${t && t.art ? `<img src="${esc(artSrc(t.art))}" loading="lazy" decoding="async" fetchpriority="low" draggable="false" alt="" onerror="this.remove()">` : ''}<span class="art-d"></span></div>`;
 /* Lists show YouTube's 320x180 thumbnail, which is right for a 42 px row but soft when the full-screen player blows it
    up to 300+ px (worse on a 125–200% Windows display). The player asks for the 1280x720 version instead and quietly
    falls back to the small one when YouTube has no large image for that video (it answers with a 120 px placeholder). */
@@ -1303,12 +1309,12 @@ function hiResArt(u) {
   if (m) return m[1] + '=w1024-h1024' + m[2];
   return '';
 }
-window.wlArtOk = img => { if (img.naturalWidth && img.naturalWidth <= 160 && img.dataset.lo && img.src !== img.dataset.lo) img.src = img.dataset.lo; };
-window.wlArtFail = img => { const lo = img.dataset.lo; if (lo && img.src !== lo) img.src = lo; else img.remove(); };
+window.wlArtOk = img => { if (img.naturalWidth && img.naturalWidth <= 160 && img.dataset.lo && img.getAttribute('src') !== img.dataset.lo) img.src = img.dataset.lo; };
+window.wlArtFail = img => { const lo = img.dataset.lo; if (lo && img.getAttribute('src') !== lo) img.src = lo; else img.remove(); };
 const artHi = t => {
   const lo = t && t.art ? String(t.art) : '', hi = hiResArt(lo);
   if (!hi) return art(t);
-  return `<div class="art"><img src="${esc(hi)}" data-lo="${esc(lo)}" decoding="async" draggable="false" alt="" onload="wlArtOk(this)" onerror="wlArtFail(this)"><span class="art-d"></span></div>`;
+  return `<div class="art"><img src="${esc(artSrc(hi))}" data-lo="${esc(artSrc(lo))}" decoding="async" draggable="false" alt="" onload="wlArtOk(this)" onerror="wlArtFail(this)"><span class="art-d"></span></div>`;
 };
 
 /* Playlist covers intentionally stay small and serialisable: a logo (emoji,
@@ -1336,7 +1342,7 @@ const coverContent = pl => {
 const cover = (pl, c = '') => {
   const cv = (pl && pl.cover) || {};
   const tone = TONE_IDS.has(cv.tone) ? ` tone-${cv.tone}` : '';
-  return `<div class="cover ${c}${tone}">${coverContent(pl)}${cv.url ? `<img src="${esc(cv.url)}" loading="lazy" decoding="async" alt="" onerror="this.remove()">` : ''}</div>`;
+  return `<div class="cover ${c}${tone}">${coverContent(pl)}${cv.url ? `<img src="${esc(artSrc(cv.url))}" loading="lazy" decoding="async" alt="" onerror="this.remove()">` : ''}</div>`;
 };
 const isCur = t => R.cur && (R.cur === t || uid(R.cur) === uid(t));
 const liked = t => S.liked.some(x => uid(x) === uid(t) || (x.ytId && x.ytId === t.ytId));
@@ -3649,6 +3655,7 @@ function startStall() {
   clearStall(); stallLastTime = audio.currentTime;
   stallTimer = setInterval(() => {
     if (!R.playing || audio.paused) return;
+    if (audio._loading) return;   // still downloading: restarting it only starts over
     if (Math.abs(audio.currentTime - stallLastTime) < 0.1) {
       // Stalled — reload stream
       if (R.cur && R.cur.ytId) doPlayTrack(R.cur, playTok, 1, audio.currentTime || 0);
@@ -3699,6 +3706,7 @@ function pumpResolve() {
 }
 
 function warmId(ytId) {
+  if (window.__WL_NATIVE_AUDIO__) return;   // the native engine never reads warmed addresses
   const key = ytId + ':' + qualityParam();
   if (!ytId || warmQ.includes(key)) return;
   const at = warmSeen.get(key);
@@ -4135,10 +4143,13 @@ function mediaEvent(e) {
   else if (e.startsWith('seek:')) audio.currentTime = Math.max(0, audio.currentTime + (parseFloat(e.slice(5)) || 0));
   else if (e.startsWith('pos:')) audio.currentTime = Math.max(0, parseFloat(e.slice(4)) || 0);
 }
+let mediaPolling = false;
 setInterval(async () => {
-  if (!DESKTOP || mediaOff) return;
+  if (!DESKTOP || mediaOff || mediaPolling) return;
+  mediaPolling = true;
   try { const r = await api('/api/media/poll'); for (const e of (r && r.events) || []) mediaEvent(String(e)); }
   catch { mediaOff = true; }   // a core without system media support: stop asking
+  finally { mediaPolling = false; }
 }, 350);
 function mediaSession() {
   if (!R.cur) return;
@@ -4339,7 +4350,7 @@ function uiNow() {
   $('#p-title').textContent = t.title; $('#p-artist').textContent = artist;
   swapArt($('#p-art'), art(t)); swapArt($('#np-art'), artHi(t));
   $('#np-title').textContent = t.title; $('#np-artist').textContent = artist;
-  $('#np').style.setProperty('--np-art', t.art ? `url("${t.art.replace(/"/g, '%22')}")` : 'none');
+  $('#np').style.setProperty('--np-art', t.art ? `url("${artSrc(t.art).replace(/"/g, '%22')}")` : 'none');
   document.title = `${t.title} · ${t.artist}`;
   for (const e of totEls) e.textContent = fmt(t.duration);
   for (const e of fillEls) e.style.width = '0%';
@@ -4649,7 +4660,7 @@ function plModal(id, addTrack) {
 }
 function coverPreview(c, name) {
   const tone = TONE_IDS.has(c.tone) ? ` tone-${c.tone}` : '';
-  return `<div class="cover cs-cover${tone}" id="pm-cover" title="Click or drop an image">${coverContent({ name, cover: c })}${c.url ? `<img src="${esc(c.url)}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
+  return `<div class="cover cs-cover${tone}" id="pm-cover" title="Click or drop an image">${coverContent({ name, cover: c })}${c.url ? `<img src="${esc(artSrc(c.url))}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
 }
 function drawPlModal() {
   const c = M.cover || (M.cover = defaultCover()), tab = M.tab || 'logo';
@@ -4793,7 +4804,7 @@ function drawImportPreview() {
   const diff = importDiff(), dur = d.tracks.reduce((n, t) => n + (+t.duration || 0), 0);
   const kind = d.kind === 'track' ? 'Song' : d.kind === 'liked' ? 'Liked songs' : IMPORT.existing ? 'Update playlist' : d.kind === 'album' ? 'Import album' : 'Import playlist';
   const tone = TONE_IDS.has(c.tone) ? ` tone-${c.tone}` : '';
-  const coverHtml = `<div class="cover cs-cover${tone}" id="imp-cover">${coverContent({ name: IMPORT.name, cover: c })}${c.url ? `<img src="${esc(c.url)}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
+  const coverHtml = `<div class="cover cs-cover${tone}" id="imp-cover">${coverContent({ name: IMPORT.name, cover: c })}${c.url ? `<img src="${esc(artSrc(c.url))}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
   const detail = d.kind === 'liked'
     ? `<b>${plural(diff.add, 'new liked song')}</b><span>${diff.kept ? `${diff.kept} already in your library will be kept.` : 'Added to the top of your Liked Songs.'}</span>`
     : IMPORT.existing

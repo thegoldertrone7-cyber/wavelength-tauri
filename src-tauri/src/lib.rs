@@ -1,4 +1,5 @@
 pub mod api;
+pub mod art;
 pub mod audio;
 pub mod bridge;
 pub mod desktop;
@@ -6,6 +7,7 @@ pub mod diag;
 pub mod generator;
 pub mod lyrics;
 pub mod store;
+pub mod sync;
 pub mod tools;
 pub mod updater;
 
@@ -110,6 +112,13 @@ pub fn run() {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
     }
+    // NVIDIA's explicit sync is a known cause of WebKitGTK freezing or crashing on Wayland.
+    #[cfg(target_os = "linux")]
+    if std::path::Path::new("/proc/driver/nvidia/version").exists()
+        && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
+    {
+        std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+    }
     // WebView2 slows timers in a minimised or covered window, which delays end-of-song detection and the media
     // buttons. Wavelength plays through its own engine, so the page's timers have to keep their pace.
     #[cfg(windows)]
@@ -185,6 +194,15 @@ pub fn run() {
             // a 1080p display at 150% scaling (1280x720 logical) and of most laptops, which pushed the player bar
             // and the bottom of every page off-screen on Windows. Small screens get a maximised window instead.
             let (win_w, win_h, win_min_w, win_min_h, maximize) = fit_window(app);
+            // Hyprland sizes and places windows itself. A large minimum size makes a tiled window spill out of its
+            // tile, and a GTK title bar there is dead weight. WL_DECORATIONS=1 brings the title bar back.
+            let hyprland = cfg!(target_os = "linux") && std::env::var_os("HYPRLAND_INSTANCE_SIGNATURE").is_some();
+            let (win_min_w, win_min_h, maximize) = if hyprland {
+                (360.0, 420.0, false)
+            } else {
+                (win_min_w, win_min_h, maximize)
+            };
+            let decorations = !hyprland || std::env::var_os("WL_DECORATIONS").is_some();
             let window = tauri::WebviewWindowBuilder::new(
                 app,
                 "main",
@@ -196,6 +214,7 @@ pub fn run() {
             .maximized(maximize)
             .center()
             .resizable(true)
+            .decorations(decorations)
             // The app is dark by default; without this the window flashes white before the page paints, and the
             // title bar stays light. The page corrects the frame to match its theme once it loads.
             .theme(Some(tauri::Theme::Dark))

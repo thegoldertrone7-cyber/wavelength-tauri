@@ -1,5 +1,42 @@
 # Changelog
 
+## 3.0.0
+
+**Sync alpha 1**
+- **Merge works in both directions.** On a desktop guest, Merge now takes the host's new songs and playlists into this
+  library and then sends the combined library back, instead of only pulling.
+- **The merge preview lists what will be added.** Playlists, songs, liked songs and history are shown by name rather than
+  as four counts, so you can see what a merge will do before accepting it.
+- **A shared playlist keeps both sides.** When the same playlist exists on both devices, songs added on either side are
+  kept instead of the host copy winning outright.
+- **One merge implementation.** Host and guest use the same Rust code, with tests for duplicate items and merging twice.
+- **Stopping closes the door.** Sync requests are refused unless this device is actively hosting with a code, so Stop
+  no longer leaves the library readable.
+- **Pairing codes are random.** The eight-character code now comes from the operating system's secure random source
+  instead of the clock and process id.
+- This is alpha 1 and still additive: there are no deletion tombstones yet, a merge can restore something removed on one
+  device, and the LAN connection is plain HTTP. Keep a backup before the first merge.
+
+**Arch Linux and Hyprland**
+- **Hyprland windows fit their tile.** Under Hyprland the window opens without a title bar and with a small minimum size
+  instead of being forced to a desktop-sized window. Drag it with SUPER and the left mouse button, or start it with
+  `WL_DECORATIONS=1 wavelength` to bring the title bar back. See `HYPRLAND.md`.
+- **Arch audio.** The package now recommends `pipewire-alsa` for output and keeps `pipewire-pulse` for PulseAudio apps.
+  If PipeWire starts after Wavelength, the player retries the output device instead of staying silent; a missing device
+  now reports "No audio output device" rather than spinning forever.
+- **NVIDIA on Wayland.** Wavelength disables NVIDIA's explicit sync for its WebKitGTK window, a known cause of freezes
+  and crashes on Wayland.
+- **Cover art is cached by the core.** On Linux the webview asks the Rust core for YouTube and Spotify artwork, which
+  downloads each picture once and caches it, instead of reaching the image hosts itself.
+
+**Playback and reliability**
+- **Downloads cannot hang the player.** `yt-dlp` runs with a timeout and both output pipes are drained, so a stalled
+  download or a full pipe no longer leaves a song loading forever.
+- **Stall recovery waits for the download.** A track that is still loading is no longer restarted by the stall timer.
+- **Leaner native audio.** The spectrum is not polled while it is busy or nothing is playing, warmed stream addresses
+  are skipped by the native engine, and system-media polling cannot overlap itself.
+- **Linux lite mode** turns off the decorative playing animations on software-rendered webviews.
+
 ## 2.10.1
 
 **Playback**

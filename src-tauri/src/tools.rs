@@ -85,6 +85,48 @@ pub fn command(program: impl AsRef<std::ffi::OsStr>) -> Command {
     c
 }
 
+/// Like `Command::output`, but gives up after `timeout`. Both pipes are read while the program runs: waiting for
+/// exit first deadlocks as soon as the output outgrows the pipe buffer (about 64 KB).
+pub fn output_with_timeout(mut cmd: Command, timeout: Duration) -> Result<std::process::Output, String> {
+    use std::io::Read;
+    use std::process::Stdio;
+    let mut child = cmd
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    fn drain(pipe: Option<impl Read + Send + 'static>) -> std::thread::JoinHandle<Vec<u8>> {
+        std::thread::spawn(move || {
+            let mut buf = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut buf);
+            }
+            buf
+        })
+    }
+    let out = drain(child.stdout.take());
+    let err = drain(child.stderr.take());
+    let start = std::time::Instant::now();
+    let status = loop {
+        match child.try_wait() {
+            Ok(Some(s)) => break s,
+            Ok(None) if start.elapsed() < timeout => std::thread::sleep(Duration::from_millis(40)),
+            Ok(None) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err("timed out".into());
+            }
+            Err(e) => return Err(e.to_string()),
+        }
+    };
+    Ok(std::process::Output {
+        status,
+        stdout: out.join().unwrap_or_default(),
+        stderr: err.join().unwrap_or_default(),
+    })
+}
+
 /// Starts the one-time setup in the background. Safe to call again (a second call while one is running does nothing).
 /// Does nothing except on Windows.
 pub fn ensure_async() {
@@ -280,5 +322,25 @@ mod tests {
         assert_eq!(v["state"], "downloading");
         assert_eq!(v["message"], "Downloading yt-dlp");
         set_status("idle", "");
+    }
+}
+
+#[cfg(all(test, unix))]
+mod output_tests {
+    use super::*;
+
+    #[test]
+    fn large_output_does_not_deadlock() {
+        let mut c = command("sh");
+        c.args(["-c", "head -c 1000000 /dev/zero"]);
+        let out = output_with_timeout(c, Duration::from_secs(10)).unwrap();
+        assert_eq!(out.stdout.len(), 1_000_000);
+    }
+
+    #[test]
+    fn a_stuck_program_is_stopped() {
+        let mut c = command("sleep");
+        c.arg("30");
+        assert!(output_with_timeout(c, Duration::from_millis(200)).is_err());
     }
 }

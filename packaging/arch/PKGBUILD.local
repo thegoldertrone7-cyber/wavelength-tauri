@@ -3,7 +3,7 @@
 # Builds the package from the checkout this file lives in (packaging/arch/ inside the repository).
 #     makepkg -p PKGBUILD.local -si        or        bash scripts/build-arch.sh
 pkgname=wavelength
-pkgver=2.10.1
+pkgver=3.0.0
 pkgrel=1
 pkgdesc='Free, ad-free music player with native audio, synced lyrics and a 3D Theatre mode'
 arch=('x86_64' 'aarch64')
@@ -13,7 +13,8 @@ depends=('webkit2gtk-4.1' 'gtk3' 'alsa-lib' 'gst-plugins-base' 'gst-plugins-good
          'yt-dlp' 'ffmpeg')
 makedepends=('cargo' 'pkgconf')
 optdepends=('xdg-desktop-portal: file pickers and Wayland integration'
-            'pipewire-pulse: audio output through PipeWire')
+            'pipewire-alsa: audio output through PipeWire'
+            'pipewire-pulse: audio output for PulseAudio apps')
 options=('!lto')
 source=('wavelength.desktop')
 sha256sums=('SKIP')

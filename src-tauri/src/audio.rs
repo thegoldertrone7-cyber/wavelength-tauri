@@ -297,8 +297,8 @@ fn audio_thread(
     cache: PathBuf,
     loaded: Arc<Mutex<HashMap<String, PathBuf>>>,
 ) {
-    let device: Option<MixerDeviceSink> = DeviceSinkBuilder::open_default_sink().ok();
-    let handle = device.as_ref().map(|d| d.mixer().clone());
+    let mut device: Option<MixerDeviceSink> = DeviceSinkBuilder::open_default_sink().ok();
+    let mut handle = device.as_ref().map(|d| d.mixer().clone());
     let mut sink: Option<Player> = None;
     let mut started = false;
     let mut want_play = false;
@@ -317,6 +317,11 @@ fn audio_thread(
         match rx.recv_timeout(Duration::from_millis(120)) {
             Ok(cmd) => match cmd {
                 Cmd::Play { channel, src } => {
+                    // PipeWire may not have been ready when the app started: try the device again.
+                    if handle.is_none() {
+                        device = DeviceSinkBuilder::open_default_sink().ok();
+                        handle = device.as_ref().map(|d| d.mixer().clone());
+                    }
                     let same = status
                         .lock()
                         .map(|s| s.src == src && s.channel == channel && !s.ended)
@@ -502,7 +507,15 @@ fn start_sink(
     volume: &mut f32,
     rate: &mut f32,
 ) {
-    let Some(handle) = handle else { return };
+    let Some(handle) = handle else {
+        // Returning silently here left the player spinning forever.
+        if let Ok(mut s) = status.lock() {
+            s.loading = false;
+            s.paused = true;
+            s.error = "No audio output device (on Arch, install pipewire-alsa)".into();
+        }
+        return;
+    };
     *sink = None;
     let Ok(file) = File::open(path) else {
         if let Ok(mut s) = status.lock() {
@@ -583,8 +596,8 @@ fn fetch_to_cache(cache: &Path, src: &str, id: &str) -> Result<PathBuf, String> 
                 return Ok(hit);
             }
             let template = cache.join(format!("{yt_id}.%(ext)s"));
-            let out = crate::tools::command(crate::api::ytdlp_bin())
-                .args([
+            let mut cmd = crate::tools::command(crate::api::ytdlp_bin());
+            cmd.args([
                     "-f",
                     "bestaudio[ext=m4a]/bestaudio[acodec^=mp4a]/bestaudio",
                     "--no-playlist",
@@ -594,8 +607,9 @@ fn fetch_to_cache(cache: &Path, src: &str, id: &str) -> Result<PathBuf, String> 
                     "-o",
                 ])
                 .arg(&template)
-                .arg(format!("https://www.youtube.com/watch?v={yt_id}"))
-                .output()
+                .arg(format!("https://www.youtube.com/watch?v={yt_id}"));
+            // A stalled download used to leave the song "loading" forever.
+            let out = crate::tools::output_with_timeout(cmd, Duration::from_secs(180))
                 .map_err(|e| format!("yt-dlp: {e}"))?;
             if !out.status.success() {
                 return Err(String::from_utf8_lossy(&out.stderr)

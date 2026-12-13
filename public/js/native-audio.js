@@ -93,10 +93,11 @@
     spectrum.level = Math.min(1, sum / (spectrum.bins.length * 255) * 2.2);
   }
   function pollSpectrum() {
-    if (document.hidden) return;
+    if (document.hidden || spectrum.busy || !document.body.classList.contains('playing')) return;
     var gap = fastPoll ? 40 : 400;
     if (Date.now() - spectrum.at < gap) return;
     spectrum.at = Date.now();
+    spectrum.busy = true;
     fetch(BASE + '/api/audio/spectrum?v=2', { cache: 'no-store' })
       .then(function (r) { return r.arrayBuffer(); })
       .then(function (buf) {
@@ -110,9 +111,10 @@
           for (var i = 0; i < 256 && i < next.length; i++) spectrum.target[i] = next[i];
         }
       })
-      .catch(function () {});
+      .catch(function () {})
+      .then(function () { spectrum.busy = false; });
   }
-  setInterval(pollSpectrum, 20);
+  setInterval(pollSpectrum, 40);
   /* The page says when the visualizer is on screen; otherwise the engine is only asked a few times a second. */
   window.wlSpectrumFast = function (on) { fastPoll = !!on; };
 
@@ -289,7 +291,10 @@
       var self = this;
       if (self._timer) return;
       self._timer = setInterval(function () {
+        if (self._polling) return;   // never stack requests behind a slow one
+        self._polling = true;
         getStatus(true).then(function (s) {
+          self._polling = false;
           if (!s) return;
           var mine = !s.channel || s.channel === self.channel;
           // A status that still describes the previous song must not end or fail this one.

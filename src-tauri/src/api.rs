@@ -2,6 +2,7 @@
 
 use crate::audio::{track_id, AudioEngine};
 use crate::store::{merge_listening, Store};
+use crate::sync::merge::{merge_library_state, preview};
 use axum::body::Bytes;
 use axum::extract::DefaultBodyLimit;
 use axum::extract::{Path as AxPath, Query, State};
@@ -23,7 +24,7 @@ pub const LAN_PORT: u16 = 47824;
 /// UDP port the Android app broadcasts `WAVELENGTH_DISCOVER_V1` on.
 pub const DISCOVERY_PORT: u16 = 38423;
 const DISCOVERY_PROBE: &[u8] = b"WAVELENGTH_DISCOVER_V1";
-pub const VERSION: &str = "2.10.1-tauri";
+pub const VERSION: &str = "3.0.0-tauri";
 
 pub struct AppState {
     pub store: Arc<Store>,
@@ -105,6 +106,7 @@ pub fn router(state: Arc<AppState>, public_dir: PathBuf) -> Router {
         .route("/api/local/upload", post(upload_local))
         .route("/api/local/{id}/stream", get(local_stream))
         .route("/api/local/{id}", axum::routing::delete(delete_local))
+        .route("/api/art", get(crate::art::serve))
         .route("/api/cover", post(upload_cover))
         .route("/api/cover/{name}", axum::routing::delete(delete_cover))
         .route("/api/silence/{id}", get(silence))
@@ -385,27 +387,9 @@ impl Drop for YtSlot {
 
 fn run_ytdlp(args: &[String], timeout: Duration) -> Result<String, String> {
     let _slot = YtSlot::take();
-    let mut child = crate::tools::command(ytdlp_bin())
-        .args(args)
-        .stdout(std::process::Stdio::piped())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .map_err(|e| format!("yt-dlp: {e}"))?;
-    let start = Instant::now();
-    loop {
-        match child.try_wait() {
-            Ok(Some(_)) => break,
-            Ok(None) if start.elapsed() < timeout => {
-                std::thread::sleep(Duration::from_millis(40));
-            }
-            Ok(None) => {
-                let _ = child.kill();
-                return Err("yt-dlp timed out".into());
-            }
-            Err(e) => return Err(e.to_string()),
-        }
-    }
-    let out = child.wait_with_output().map_err(|e| e.to_string())?;
+    let mut cmd = crate::tools::command(ytdlp_bin());
+    cmd.args(args);
+    let out = crate::tools::output_with_timeout(cmd, timeout).map_err(|e| format!("yt-dlp: {e}"))?;
     if !out.status.success() {
         let err = String::from_utf8_lossy(&out.stderr);
         return Err(err
@@ -1532,22 +1516,11 @@ async fn sync_status(State(st): State<Arc<AppState>>) -> Json<Value> {
     Json(meta)
 }
 
-fn gen_code() -> String {
-    use std::time::{SystemTime, UNIX_EPOCH};
-    let nanos = SystemTime::now()
-        .duration_since(UNIX_EPOCH)
-        .map(|d| d.subsec_nanos())
-        .unwrap_or(0);
-    let seed = std::process::id() as u64 * 1_000_003 + nanos as u64;
-    let mut x = seed;
-    let mut s = String::with_capacity(8);
-    for _ in 0..8 {
-        x ^= x >> 33;
-        x = x.wrapping_mul(0xff51afd7ed558ccd);
-        x ^= x >> 33;
-        s.push(char::from(b"0123456789ABCDEF"[(x & 0xf) as usize]));
-    }
-    s
+/// Eight hex characters from the operating system's secure random source.
+fn gen_code() -> Result<String, String> {
+    let mut bytes = [0u8; 4];
+    getrandom::getrandom(&mut bytes).map_err(|e| e.to_string())?;
+    Ok(format!("{:08X}", u32::from_be_bytes(bytes)))
 }
 
 /// Match the old server and the Android client: codes are uppercase letters
@@ -1567,7 +1540,7 @@ async fn sync_host(State(st): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     meta["role"] = json!("host");
     meta["enabled"] = json!(true);
     if meta.get("code").and_then(|v| v.as_str()).unwrap_or("").is_empty() {
-        meta["code"] = json!(gen_code());
+        meta["code"] = json!(gen_code().map_err(bad)?);
     }
     meta["rev"] = json!(st.store.bump_rev());
     meta["hostUrl"] = json!(sync_urls()
@@ -1739,23 +1712,47 @@ async fn sync_pull(State(st): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     Ok(Json(meta))
 }
 
-async fn sync_merge(State(st): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
-    sync_pull(State(st)).await
+/// The paired host's library, or `None` when this device is not a guest.
+async fn host_library(meta: &Value) -> ApiResult<Option<(String, String, Value)>> {
+    if meta["role"] != "guest" {
+        return Ok(None);
+    }
+    let base = meta["hostUrl"].as_str().unwrap_or("").to_string();
+    let code = meta["code"].as_str().unwrap_or("").to_string();
+    let (b, c) = (base.clone(), code.clone());
+    let remote = tokio::task::spawn_blocking(move || remote_json(&b, "GET", "/sync/library", &c, None))
+        .await
+        .map_err(|e| bad(e.to_string()))?
+        .map_err(bad)?;
+    let library = remote.get("library").cloned().ok_or_else(|| bad("The host did not send a library"))?;
+    Ok(Some((base, code, library)))
 }
 
-async fn sync_preview(State(st): State<Arc<AppState>>) -> Json<Value> {
+/// Two-way: merge the host's library here, then send the result back.
+async fn sync_merge(State(st): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
+    let mut meta = st.store.sync_meta();
+    let Some((base, code, library)) = host_library(&meta).await? else {
+        return Err(bad("This device is not connected to a host"));
+    };
+    let merged = st.store.write_state(merge_library_state(&st.store.state(), &library)).map_err(bad)?;
+    let body = json!({ "library": merged, "host": hostname() });
+    let sent = tokio::task::spawn_blocking(move || {
+        remote_json(&base, "PUT", "/sync/library?mode=merge", &code, Some(body))
+    })
+    .await
+    .map_err(|e| bad(e.to_string()))?
+    .map_err(bad)?;
+    meta["rev"] = sent.get("rev").cloned().unwrap_or(json!(0));
+    meta["lastSync"] = json!(now_ms());
+    st.store.set_sync_meta(meta.clone());
+    Ok(Json(meta))
+}
+
+async fn sync_preview(State(st): State<Arc<AppState>>) -> ApiResult<Json<Value>> {
     let state = st.store.state();
-    let counts = |v: &Value, key: &str| v.get(key).and_then(|x| x.as_array()).map(|a| a.len()).unwrap_or(0);
-    Json(json!({
-        "ok": true,
-        "add": {
-            "playlists": counts(&state, "playlists"),
-            "liked": counts(&state, "liked"),
-            "history": counts(&state, "history")
-        },
-        "removed": { "playlists": 0, "liked": 0, "history": 0 },
-        "sources": []
-    }))
+    // A host merges as data arrives, so it never has anything waiting.
+    let library = host_library(&st.store.sync_meta()).await?.map(|x| x.2).unwrap_or(Value::Null);
+    Ok(Json(preview(&state, &library)))
 }
 
 /* ───────────────────────── LAN host ───────────────────────── */
@@ -1895,15 +1892,18 @@ fn start_lan_host(st: Arc<AppState>) {
 }
 
 fn authorized(st: &AppState, headers: &HeaderMap, query: &HashMap<String, String>) -> bool {
+    let meta = st.store.sync_meta();
+    if meta["role"] != "host" || meta["enabled"] != true {
+        return false;
+    }
     let code = clean_code(
-        st.store
-            .sync_meta()
+        meta
             .get("code")
             .and_then(|v| v.as_str())
             .unwrap_or(""),
     );
     if code.is_empty() {
-        return true;
+        return false;
     }
     let header_code = |name: &str| {
         headers
@@ -2018,35 +2018,11 @@ async fn lan_preview(
     }
     let value: Value = serde_json::from_slice(&body).unwrap_or_else(|_| json!({}));
     let incoming = value.get("library").cloned().unwrap_or_else(|| value.clone());
-    let state = st.store.state();
-    let count = |v: &Value, key: &str| {
-        v.get(key)
-            .and_then(|x| x.as_array())
-            .map(|a| a.len())
-            .unwrap_or(0)
-    };
-    let device = value
-        .get("device")
-        .and_then(Value::as_str)
-        .unwrap_or("Device");
-    // The Android client tolerates a host that cannot preview; without a
-    // `selected` map it merges everything, which is the safe default.
-    Ok(Json(json!({
-        "ok": true,
-        "role": "guest",
-        "sources": [device],
-        "add": {
-            "playlists": count(&incoming, "playlists"),
-            "liked": count(&incoming, "liked"),
-            "history": count(&incoming, "history")
-        },
-        "removed": { "playlists": [], "songs": [], "liked": [] },
-        "counts": {
-            "playlists": count(&state, "playlists"),
-            "liked": count(&state, "liked"),
-            "history": count(&state, "history")
-        }
-    })))
+    let device = value.get("device").and_then(Value::as_str).unwrap_or("Device");
+    let mut out = preview(&st.store.state(), &incoming);
+    out["role"] = json!("guest");
+    out["sources"] = json!([device]);
+    Ok(Json(out))
 }
 
 async fn lan_now() -> Json<Value> {
@@ -2085,94 +2061,6 @@ async fn lan_listening_put(
 }
 
 /* ───────────────────────── helpers ───────────────────────── */
-
-fn merge_library_state(local: &Value, remote: &Value) -> Value {
-    let mut out = local.clone();
-    if !out.is_object() {
-        out = json!({});
-    }
-    let Some(obj) = out.as_object_mut() else {
-        return out;
-    };
-    let key_of = |t: &Value| -> String {
-        if let Some(v) = t.get("localId").and_then(|v| v.as_str()) {
-            return format!("local:{v}");
-        }
-        if let Some(v) = t.get("spId").and_then(|v| v.as_str()) {
-            return format!("sp:{v}");
-        }
-        if let Some(v) = t.get("ytId").and_then(|v| v.as_str()) {
-            return format!("yt:{v}");
-        }
-        format!(
-            "x:{}|{}",
-            t.get("title").and_then(|v| v.as_str()).unwrap_or("").to_lowercase(),
-            t.get("artist").and_then(|v| v.as_str()).unwrap_or("").to_lowercase()
-        )
-    };
-
-    for key in ["liked", "history"] {
-        let mut list = obj
-            .get(key)
-            .and_then(|v| v.as_array())
-            .cloned()
-            .unwrap_or_default();
-        let mut seen: Vec<String> = list.iter().map(key_of).collect();
-        if let Some(arr) = remote.get(key).and_then(|v| v.as_array()) {
-            for t in arr {
-                let k = key_of(t);
-                if !k.is_empty() && !seen.iter().any(|s| s == &k) {
-                    seen.push(k);
-                    list.push(t.clone());
-                }
-            }
-        }
-        if key == "history" {
-            list.truncate(400);
-        }
-        obj.insert(key.into(), json!(list));
-    }
-
-    // Playlists merge by id; the local copy wins when both exist.
-    let mut playlists = obj
-        .get("playlists")
-        .and_then(|v| v.as_array())
-        .cloned()
-        .unwrap_or_default();
-    let mut ids: Vec<String> = playlists
-        .iter()
-        .map(|p| {
-            p.get("id")
-                .and_then(|v| v.as_str())
-                .or_else(|| p.get("spId").and_then(|v| v.as_str()))
-                .unwrap_or("")
-                .to_string()
-        })
-        .collect();
-    if let Some(arr) = remote.get("playlists").and_then(|v| v.as_array()) {
-        for p in arr {
-            let id = p
-                .get("id")
-                .and_then(|v| v.as_str())
-                .or_else(|| p.get("spId").and_then(|v| v.as_str()))
-                .unwrap_or("")
-                .to_string();
-            if id.is_empty() || ids.iter().any(|s| s == &id) {
-                continue;
-            }
-            ids.push(id);
-            playlists.push(p.clone());
-        }
-    }
-    obj.insert("playlists".into(), json!(playlists));
-
-    let merged_listening = merge_listening(
-        local.get("listening").unwrap_or(&Value::Null),
-        remote.get("listening").unwrap_or(&Value::Null),
-    );
-    obj.insert("listening".into(), merged_listening);
-    out
-}
 
 fn normalize_base(raw: String) -> String {
     let raw = raw.trim().trim_end_matches('/');
