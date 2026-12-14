@@ -1,6 +1,6 @@
 [package]
 name = "wavelength"
-version = "3.0.0"
+version = "3.0.1"
 description = "Wavelength desktop core"
 authors = ["Wavelength"]
 edition = "2021"

@@ -1,5 +1,17 @@
 # Changelog
 
+## 3.0.1
+
+**Sync alpha 2 — new engine groundwork**
+- **A new encrypted sync engine is in the source tree.** `wl-sync/` is a standalone Rust crate that pairs two devices
+  with a single-use 10-minute ticket and syncs likes, history and playlists over iroh QUIC, encrypted end to end with
+  per-device keys.
+- **Conflicts resolve per item.** Every item carries a version vector and a hybrid logical clock, so the newest edit
+  wins without a conflict screen, and a batch either applies completely or can simply be retried.
+- This engine is **experimental and not wired into the app yet**. The existing LAN host/join/merge flow in Settings is
+  unchanged, and the phone still uses the same sync screen. There is no Android build, mDNS discovery or in-app UI for
+  the new engine in this release.
+
 ## 3.0.0
 
 **Sync alpha 1**

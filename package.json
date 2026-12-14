@@ -1,7 +1,7 @@
 {
   "name": "wavelength-tauri",
   "productName": "Wavelength",
-  "version": "3.0.0",
+  "version": "3.0.1",
   "description": "Wavelength — Tauri 2 shell, Rust core, native audio, Minecraft game link, GitHub updates.",
   "author": "Wavelength",
   "private": true,
