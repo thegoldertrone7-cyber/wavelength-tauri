@@ -24,7 +24,22 @@ pub fn log(dir: &Path, line: &str) {
 pub fn install_panic_hook(dir: PathBuf) {
     let previous = std::panic::take_hook();
     std::panic::set_hook(Box::new(move |info| {
-        log(&dir, &format!("PANIC {info}"));
+        // souvlaki 0.8 panics internally on a busy/fresh D-Bus session. The media thread catches
+        // those panics and falls back to a private bus name, so they are expected recoveries,
+        // not crashes. Keep them out of the crash log (and off stderr), but record one line.
+        let text = format!("{info}");
+        let thread = std::thread::current().name().unwrap_or("").to_string();
+        if thread == "wavelength-media"
+            && (text.contains("souvlaki")
+                || text.contains("zbus.rs")
+                || text.contains("MPRIS setup panicked")
+                || text.contains("MPRIS attach panicked")
+                || text.contains("private MPRIS setup panicked"))
+        {
+            log(&dir, "recovered from a system media-control error");
+            return;
+        }
+        log(&dir, &format!("PANIC {text}"));
         previous(info);
     }));
 }

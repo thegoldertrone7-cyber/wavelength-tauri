@@ -91,8 +91,10 @@ fn fit_window(app: &tauri::App) -> (f64, f64, f64, f64, bool) {
 
 pub fn run() {
     diag::install_panic_hook(data_dir());
-    // WebKitGTK's DMA-BUF renderer is the usual cause of blank windows and web-process crashes on Linux (NVIDIA,
-    // Wayland, some Mesa builds). Turning it off costs little. An explicit setting from the user always wins.
+    // WebKitGTK's DMA-BUF renderer is the usual cause of blank windows and web-process crashes on Linux: it violates
+    // Wayland's acquire-point rule on Hyprland and can SIGSEGV in NVIDIA's EGL/GBM path. Turning it off costs little.
+    // An explicit setting from the user always wins. The launcher script reads these variables before exec so they
+    // reach WebKit in every session; setting them here alone can be too late for an early web-process spawn.
     #[cfg(target_os = "linux")]
     {
         for (k, v) in [("WEBKIT_DISABLE_DMABUF_RENDERER", "1")] {
@@ -101,8 +103,7 @@ pub fn run() {
             }
         }
         // Software compositing is the safest mode for WebKitGTK, but it is also what stops <video> from drawing (the
-        // themed video in the full-screen player stays black or empty), so it is no longer forced. The page already
-        // protects playlists on this webview (lite mode, small batches, Safe playlist mode after a crash). Anyone whose
+        // themed video in the full-screen player stays black or empty), so it is not forced by default. Anyone whose
         // window still goes blank or closes can set WL_SAFE_RENDER=1 to turn software compositing back on; an explicit
         // WEBKIT_DISABLE_COMPOSITING_MODE from the user always wins.
         if std::env::var_os("WL_SAFE_RENDER").is_some()
@@ -111,13 +112,12 @@ pub fn run() {
         {
             std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
         }
-    }
-    // NVIDIA's explicit sync is a known cause of WebKitGTK freezing or crashing on Wayland.
-    #[cfg(target_os = "linux")]
-    if std::path::Path::new("/proc/driver/nvidia/version").exists()
-        && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
-    {
-        std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+        // NVIDIA's explicit sync is a known cause of WebKitGTK freezing or crashing on Wayland.
+        if std::path::Path::new("/proc/driver/nvidia/version").exists()
+            && std::env::var_os("__NV_DISABLE_EXPLICIT_SYNC").is_none()
+        {
+            std::env::set_var("__NV_DISABLE_EXPLICIT_SYNC", "1");
+        }
     }
     // WebView2 slows timers in a minimised or covered window, which delays end-of-song detection and the media
     // buttons. Wavelength plays through its own engine, so the page's timers have to keep their pace.

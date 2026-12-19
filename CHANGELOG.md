@@ -1,5 +1,12 @@
 # Changelog
 
+## Unreleased
+
+**Linux stability**
+- The Arch package now installs a launcher that sets WebKitGTK's safe-render variables before the web process starts, so Hyprland/NVIDIA sessions get the same protection regardless of how the app is opened.
+- The MPRIS/media-control thread no longer panics when the D-Bus name is already taken or the session bus is briefly unavailable; it falls back to a private bus name and keeps playing.
+- WebKit's watchdog abort from GStreamer during video close is addressed without removing Theatre mode: on WebKitGTK the video clock seeks at most once every two seconds, skips continuous playback-rate changes, and tears the pipeline down early on page hide. Cover art and stream stall handling are also more resilient on the Linux webview.
+
 ## 3.0.1
 
 **Sync alpha 2 — new engine groundwork**

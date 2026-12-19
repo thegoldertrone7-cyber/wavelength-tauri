@@ -18,9 +18,11 @@ optdepends=('xdg-desktop-portal: file pickers and Wayland integration'
             'pipewire-pulse: audio output for PulseAudio apps')
 options=('!lto')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz"
-        'wavelength.desktop')
+        'wavelength.desktop'
+        'wavelength.sh')
 # Run `updpkgsums` after bumping pkgver.
 sha256sums=('SKIP'
+            'SKIP'
             'SKIP')
 
 prepare() {
@@ -46,7 +48,8 @@ check() {
 
 package() {
   cd "$srcdir/wavelength-tauri-$pkgver"
-  install -Dm755 src-tauri/target/release/wavelength "$pkgdir/usr/bin/wavelength"
+  install -Dm755 src-tauri/target/release/wavelength "$pkgdir/usr/lib/Wavelength/wavelength"
+  install -Dm755 "$srcdir/wavelength.sh" "$pkgdir/usr/bin/wavelength"
   # The app looks for its interface in <exe dir>/../lib/Wavelength/public, the same layout the .deb and Flatpak use.
   install -d "$pkgdir/usr/lib/Wavelength"
   cp -a public "$pkgdir/usr/lib/Wavelength/public"

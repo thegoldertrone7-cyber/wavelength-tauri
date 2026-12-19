@@ -1291,13 +1291,121 @@ function setDm(playing) {
 }
 
 /* ═════════ builders ═════════ */
-/* Linux: cover art goes through the core (/api/art), which downloads and caches it. Same host list as art.rs. */
-function artSrc(u) {
-  u = String(u || '');
-  return window.__WL_NATIVE_AUDIO__ && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /^https:\/\/([\w-]+\.)*(ytimg\.com|googleusercontent\.com|ggpht\.com|scdn\.co)\//i.test(u)
-    ? '/api/art?u=' + encodeURIComponent(u) : u;
+/* Linux: cover art can go through the core (/api/art). That endpoint is hanging on this
+   packaged build (requests never return), which breaks covers and can starve the webview's
+   connection pool until the UI freezes. Also some Linux webviews fail to load remote
+   images directly inside the app origin. So: load remote covers via fetch() -> blob URL
+   (connect-src allows https; img-src allows blob:), with direct-URL fallback. */
+const _artBlob = new Map();
+const _artUseBlob = !!(window.__WL_NATIVE_AUDIO__ && /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent));
+function _artBlobFromFetch(url, opts, ms) {
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => { try { ctl && ctl.abort(); } catch {} }, ms || 8000);
+  return fetch(url, Object.assign({ cache: 'force-cache', referrerPolicy: 'no-referrer' }, opts || {}, ctl ? { signal: ctl.signal } : {}))
+    .then(r => { if (!r.ok && r.type !== 'opaque') throw new Error('bad status ' + r.status); return r.blob(); })
+    .then(b => {
+      if (!b) throw new Error('empty');
+      if (b.size === 0 && b.type && !/^(image\/|application\/octet-stream$)/.test(b.type)) throw new Error('empty');
+      return URL.createObjectURL(b);
+    })
+    .finally(() => clearTimeout(timer));
 }
-const art = (t, c = '') => `<div class="art ${c}">${t && t.art ? `<img src="${esc(artSrc(t.art))}" loading="lazy" decoding="async" fetchpriority="low" draggable="false" alt="" onerror="this.remove()">` : ''}<span class="art-d"></span></div>`;
+function _artLocalProxy(url) {
+  url = String(url || '');
+  // Local core endpoint downloads/caches the image. On this packaged build direct <img src>
+  // to /api/art was unreliable, but a timed fetch() -> blob URL works and is same-origin.
+  if (!/^https:\/\/([\w-]+\.)*(ytimg\.com|googleusercontent\.com|ggpht\.com|scdn\.co)\//i.test(url)) return '';
+  return location.origin + '/api/art?u=' + encodeURIComponent(url);
+}
+function artBlob(url) {
+  url = String(url || '');
+  if (!/^https?:/i.test(url)) return Promise.resolve(url || '');
+  if (_artBlob.has(url)) return _artBlob.get(url);
+  const local = _artLocalProxy(url);
+  // Prefer same-origin local /api/art blob for known hosts (most reliable on Linux WebKitGTK),
+  // then fall back to remote fetch/blob.
+  const tries = [];
+  if (local) tries.push(() => _artBlobFromFetch(local, { mode: 'cors', credentials: 'omit', headers: { 'X-Wavelength': '1' } }, 8000));
+  tries.push(() => _artBlobFromFetch(url, { mode: 'no-cors', credentials: 'omit' }, 8000));
+  tries.push(() => _artBlobFromFetch(url, { mode: 'cors', credentials: 'omit' }, 8000));
+  const p = tries.reduce((chain, fn) => chain.catch(fn), Promise.reject(new Error('start')))
+    .then(v => { if (!v) { _artBlob.delete(url); return ''; } return v; })
+    .catch(() => { _artBlob.delete(url); return ''; });
+  _artBlob.set(url, p);
+  return p;
+}
+function hydrateArt(root = document) {
+  if (!_artUseBlob) return;
+  const scope = root && root.querySelectorAll ? root : document;
+  const imgs = scope.querySelectorAll ? scope.querySelectorAll('img[data-remote]') : [];
+  const list = Array.from(imgs || []);
+  if (root && root.matches && root.matches('img[data-remote]')) list.unshift(root);
+  for (const img of list) {
+    const url = img.dataset && img.dataset.remote;
+    if (!url || img.dataset.remoteLoading === '1' || img.dataset.blobTried === '1') continue;
+    // Already loaded successfully (direct URL or blob) — nothing to do.
+    if (img.complete && img.naturalWidth > 0 && !String(img.src || '').startsWith('data:image/gif')) { img.removeAttribute('data-remote'); continue; }
+    // If it already errored or is stuck pending, try blob fallback.
+    const broken = img.complete && img.naturalWidth === 0;
+    const pending = !img.complete;
+    if (!broken && !pending) continue;
+    // For pending images, wait a bit before replacing (direct load may still succeed).
+    if (pending && !img.dataset.remoteWaited) { img.dataset.remoteWaited = '1'; setTimeout(() => { try { hydrateArt(img.parentNode || document); } catch {} }, 2500); continue; }
+    img.dataset.remoteLoading = '1';
+    artBlob(url).then(b => {
+      if (!img.isConnected) return;
+      const ok = img.complete && img.naturalWidth > 0 && !String(img.src || '').startsWith('data:image/gif');
+      if (!ok && b && b.startsWith('blob:')) { img.src = b; img.dataset.blobTried = '1'; }
+      else if (!ok && (!b || !b.startsWith('blob:'))) { /* leave direct URL; wlArtErr will handle */ }
+      img.removeAttribute('data-remote-loading');
+      if (img.complete && img.naturalWidth > 0) img.removeAttribute('data-remote');
+    }).catch(() => { if (img.isConnected) img.removeAttribute('data-remote-loading'); });
+  }
+}
+const _artMo = (typeof MutationObserver !== 'undefined') ? new MutationObserver(muts => {
+  for (const m of muts) for (const n of m.addedNodes || []) {
+    if (!n || n.nodeType !== 1) continue;
+    if (n.matches && n.matches('img[data-remote]')) hydrateArt(n);
+    if (n.querySelectorAll) { const inner = n.querySelectorAll('img[data-remote]'); if (inner.length) hydrateArt(n); }
+  }
+}) : null;
+function startArtHydrator() {
+  if (!_artUseBlob) return;
+  try { hydrateArt(document); } catch {}
+  try { if (_artMo) _artMo.observe(document.body, { childList: true, subtree: true }); } catch {}
+  // Catch images that finished loading/failing before observer attached.
+  document.addEventListener('load', e => {
+    const img = e.target;
+    if (img && img.matches && img.matches('img[data-remote]')) hydrateArt(img);
+  }, true);
+  document.addEventListener('error', e => {
+    const img = e.target;
+    if (img && img.matches && img.matches('img[data-remote]') && !img.dataset.blobTried) {
+      img.dataset.blobTried = '1';
+      const url = img.dataset.remote;
+      artBlob(url).then(b => { if (b && b.startsWith('blob:')) img.src = b; else img.removeAttribute('data-remote-loading'); }).catch(() => {});
+    }
+  }, true);
+  setInterval(() => { try { hydrateArt(document); } catch {} }, 2000);
+}
+function artProxy() { return ''; } // never use /api/art as a direct img src (can hang this build)
+function artSrc(u) { return String(u || ''); }
+function artImgAttrs(url, extra = '') {
+  url = String(url || '');
+  if (!url) return '';
+  if (/^https?:/i.test(url)) {
+    // Linux WebKitGTK (this packaged build) often fails to render remote https cover images.
+    // Load via timed fetch -> blob URL (prefers same-origin /api/art cache) and keep direct
+    // URL as fallback in data-remote/onerror.
+    if (_artUseBlob) return `src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" data-remote="${esc(url)}" referrerpolicy="no-referrer"${extra}`;
+    return `src="${esc(url)}" data-remote="${esc(url)}" referrerpolicy="no-referrer"${extra}`;
+  }
+  return `src="${esc(url)}"${extra}`;
+}
+const art = (t, c = '') => {
+  if (!t || !t.art) return `<div class="art ${c}"><span class="art-d"></span></div>`;
+  return `<div class="art ${c}"><img ${artImgAttrs(t.art, ' loading="lazy" decoding="async" fetchpriority="low" draggable="false"')} alt="" onerror="wlArtErr(this)"><span class="art-d"></span></div>`;
+};
 /* Lists show YouTube's 320x180 thumbnail, which is right for a 42 px row but soft when the full-screen player blows it
    up to 300+ px (worse on a 125–200% Windows display). The player asks for the 1280x720 version instead and quietly
    falls back to the small one when YouTube has no large image for that video (it answers with a 120 px placeholder). */
@@ -1309,12 +1417,65 @@ function hiResArt(u) {
   if (m) return m[1] + '=w1024-h1024' + m[2];
   return '';
 }
-window.wlArtOk = img => { if (img.naturalWidth && img.naturalWidth <= 160 && img.dataset.lo && img.getAttribute('src') !== img.dataset.lo) img.src = img.dataset.lo; };
-window.wlArtFail = img => { const lo = img.dataset.lo; if (lo && img.getAttribute('src') !== lo) img.src = lo; else img.remove(); };
+window.wlArtOk = img => {
+  if (img.naturalWidth && img.naturalWidth <= 160 && img.dataset.lo && img.getAttribute('src') !== img.dataset.lo) {
+    const lo = img.dataset.lo;
+    if (/^https?:/i.test(lo)) { img.dataset.remote = lo; img.src = lo; if (typeof hydrateArt === 'function') hydrateArt(img.parentNode || document); }
+    else img.src = lo;
+  }
+};
+window.wlArtFail = img => {
+  const src = img.getAttribute('src') || '';
+  const lo = img.dataset.lo;
+  if (lo && src !== lo && !img.dataset.loTried) {
+    img.dataset.loTried = '1';
+    if (/^https?:/i.test(lo)) { img.dataset.remote = lo; img.src = lo; if (typeof hydrateArt === 'function') hydrateArt(img.parentNode || document); return; }
+    img.src = lo; return;
+  }
+  const loOrig = img.dataset.loorig;
+  if (loOrig && src !== loOrig && !img.dataset.loOrigTried) {
+    img.dataset.loOrigTried = '1';
+    img.dataset.remote = loOrig; img.src = loOrig; img.removeAttribute('data-loorig');
+    if (typeof hydrateArt === 'function') hydrateArt(img.parentNode || document);
+    return;
+  }
+  const o = img.dataset.orig;
+  if (o && src !== o) { img.src = o; img.removeAttribute('data-orig'); return; }
+  const rem = img.dataset.remote;
+  if (rem && !img.dataset.blobTried && /^https?:/i.test(rem)) {
+    img.dataset.blobTried = '1';
+    artBlob(rem).then(b => { if (b && b.startsWith('blob:')) img.src = b; else img.remove(); }).catch(() => img.remove());
+    return;
+  }
+  img.remove();
+};
+window.wlArtErr = img => {
+  const src = img.getAttribute('src') || '';
+  const o = img.dataset.orig;
+  if (o && src !== o) { img.src = o; img.removeAttribute('data-orig'); return; }
+  const rem = img.dataset.remote;
+  if (rem && !img.dataset.blobTried && /^https?:/i.test(rem)) {
+    img.dataset.blobTried = '1';
+    artBlob(rem).then(b => { if (b && b.startsWith('blob:')) img.src = b; else img.remove(); }).catch(() => img.remove());
+    return;
+  }
+  // last chance: if src was already a remote URL that failed, try local proxy blob once
+  if (/^https?:/i.test(src) && !img.dataset.localTried) {
+    img.dataset.localTried = '1';
+    const local = _artLocalProxy(src);
+    if (local) { _artBlobFromFetch(local, { mode:'cors', credentials:'omit', headers:{'X-Wavelength':'1'} }, 8000).then(b => { img.src = b; }).catch(() => img.remove()); return; }
+  }
+  img.remove();
+};
 const artHi = t => {
   const lo = t && t.art ? String(t.art) : '', hi = hiResArt(lo);
+  if (!lo) return art(t);
   if (!hi) return art(t);
-  return `<div class="art"><img src="${esc(artSrc(hi))}" data-lo="${esc(artSrc(lo))}" decoding="async" draggable="false" alt="" onload="wlArtOk(this)" onerror="wlArtFail(this)"><span class="art-d"></span></div>`;
+  const srcHi = hi, srcLo = lo;
+  const attrs = _artUseBlob
+    ? `src="data:image/gif;base64,R0lGODlhAQABAAD/ACwAAAAAAQABAAACADs=" data-remote="${esc(srcHi)}" data-lo="${esc(srcLo)}" data-loorig="${esc(lo)}" referrerpolicy="no-referrer"`
+    : `src="${esc(srcHi)}" data-remote="${esc(srcHi)}" data-lo="${esc(srcLo)}" data-loorig="${esc(lo)}" referrerpolicy="no-referrer"`;
+  return `<div class="art"><img ${attrs} decoding="async" draggable="false" alt="" onload="wlArtOk(this)" onerror="wlArtFail(this)"><span class="art-d"></span></div>`;
 };
 
 /* Playlist covers intentionally stay small and serialisable: a logo (emoji,
@@ -1342,7 +1503,7 @@ const coverContent = pl => {
 const cover = (pl, c = '') => {
   const cv = (pl && pl.cover) || {};
   const tone = TONE_IDS.has(cv.tone) ? ` tone-${cv.tone}` : '';
-  return `<div class="cover ${c}${tone}">${coverContent(pl)}${cv.url ? `<img src="${esc(artSrc(cv.url))}" loading="lazy" decoding="async" alt="" onerror="this.remove()">` : ''}</div>`;
+  return `<div class="cover ${c}${tone}">${coverContent(pl)}${cv.url ? `<img ${artImgAttrs(cv.url, ' loading="lazy" decoding="async"')} alt="" onerror="wlArtErr(this)">` : ''}</div>`;
 };
 const isCur = t => R.cur && (R.cur === t || uid(R.cur) === uid(t));
 const liked = t => S.liked.some(x => uid(x) === uid(t) || (x.ytId && x.ytId === t.ytId));
@@ -2932,6 +3093,10 @@ window.wlAudioPerm = ok => {
 /* WebKitGTK (the Linux webview) struggles with large blurs and long animated lists, so it starts in lite mode.
    Settings > Performance > Full turns the effects back on. */
 const LINUX_WEBVIEW = /Linux/.test(navigator.userAgent) && !/Android/.test(navigator.userAgent) && /AppleWebKit/.test(navigator.userAgent) && !/Chrome|Chromium|Edg\//.test(navigator.userAgent);
+/* WebKitGTK's GStreamer pipeline can hang the web process when a seek/rate event is in flight at
+   shutdown (seen on Hyprland + NVIDIA). The Theatre video stays available, but on this webview it
+   uses a gentler clock: fewer, wider-spaced seeks and no per-tick playback-rate changes. */
+const WEBKIT_MEDIA = LINUX_WEBVIEW && !NATIVE;
 const perfLite = () => document.documentElement.dataset.perf === 'lite';
 function applyPerf() {
   document.documentElement.dataset.linux = LINUX_WEBVIEW ? '1' : '';
@@ -3187,7 +3352,7 @@ function meterSync(on) {
    5. On error: retry once with a fresh URL, then skip.
    ═══════════════════════════════════════════════════ */
 let playTok = 0, fails = 0, errSkips = 0, extending = false;
-let stallTimer = null, stallLastTime = -1, prepareTimer = 0;
+let stallTimer = null, stallLastTime = -1, stallHits = 0, prepareTimer = 0;
 let loadingTrack = 0, mediaErrRetries = 0, skipTimer = 0, skipPending = false;
 const pend = new Map();
 
@@ -3652,18 +3817,26 @@ async function doPlayTrack(t, my, attempt, startAt = 0) {
 }
 
 function startStall() {
-  clearStall(); stallLastTime = audio.currentTime;
+  clearStall(); stallLastTime = audio.currentTime; stallHits = 0;
   stallTimer = setInterval(() => {
     if (!R.playing || audio.paused) return;
-    if (audio._loading) return;   // still downloading: restarting it only starts over
-    if (Math.abs(audio.currentTime - stallLastTime) < 0.1) {
-      // Stalled — reload stream
-      if (R.cur && R.cur.ytId) doPlayTrack(R.cur, playTok, 1, audio.currentTime || 0);
+    if (audio._loading || loadingTrack === playTok || skipPending) { stallLastTime = audio.currentTime; stallHits = 0; return; }
+    if (document.body.classList.contains('buffering')) { stallHits = 0; return; }
+    const t = audio.currentTime || 0;
+    if (Math.abs(t - stallLastTime) < 0.1) {
+      stallHits = (stallHits || 0) + 1;
+      // Require two consecutive stalled checks and a real current track before reloading.
+      if (stallHits >= 2 && R.cur && !R.seeking) {
+        stallHits = 0;
+        doPlayTrack(R.cur, playTok, 1, t);
+      }
+    } else {
+      stallHits = 0;
+      stallLastTime = t;
     }
-    stallLastTime = audio.currentTime;
   }, 10000);
 }
-function clearStall() { clearInterval(stallTimer); stallTimer = null; }
+function clearStall() { clearInterval(stallTimer); stallTimer = null; stallHits = 0; }
 
 function warmNext() {
   const nearEnd = R.shuffle ? shuffleNearEnd() : R.queue.length - R.idx <= 2;
@@ -4125,7 +4298,11 @@ function mediaPush(force) {
   const sig = t ? [uid(t), body.playing, body.title, body.artist, Math.round(body.duration)].join('|') : 'none';
   if (!force && sig === mediaSent) return;
   mediaSent = sig; mediaAt = Date.now(); mediaBase = c;
-  api('/api/media/state', { method: 'POST', json: body }).catch(() => { mediaOff = true; });
+  const ctl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+  const timer = setTimeout(() => { try { ctl && ctl.abort(); } catch {} mediaOff = true; }, 1500);
+  fetch('/api/media/state', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Wavelength': '1' }, body: JSON.stringify(body), signal: ctl ? ctl.signal : undefined, keepalive: true })
+    .catch(() => { mediaOff = true; })
+    .finally(() => clearTimeout(timer));
 }
 /* A seek made inside the app changes the position the system card is counting from. */
 function mediaDrift(c) {
@@ -4350,7 +4527,11 @@ function uiNow() {
   $('#p-title').textContent = t.title; $('#p-artist').textContent = artist;
   swapArt($('#p-art'), art(t)); swapArt($('#np-art'), artHi(t));
   $('#np-title').textContent = t.title; $('#np-artist').textContent = artist;
-  $('#np').style.setProperty('--np-art', t.art ? `url("${artSrc(t.art).replace(/"/g, '%22')}")` : 'none');
+  const _npArt = t.art ? artSrc(t.art) : '';
+  $('#np').style.setProperty('--np-art', _npArt ? `url("${_npArt.replace(/"/g, '%22')}")` : 'none');
+  if (t.art && /^https?:/i.test(t.art) && !artProxy(t.art)) {
+    artBlob(t.art).then(b => { if (b && R.cur === t) $('#np').style.setProperty('--np-art', `url("${b.replace(/"/g, '%22')}")`); }).catch(() => {});
+  }
   document.title = `${t.title} · ${t.artist}`;
   for (const e of totEls) e.textContent = fmt(t.duration);
   for (const e of fillEls) e.style.width = '0%';
@@ -4404,7 +4585,7 @@ function toggleNP(force) {
    The sound always comes from the audio engine. The picture is a muted, picture-only YouTube stream drawn inside a
    frame that takes its colours, dots and corner shape from the current theme, and it follows the audio clock: a drift
    over 0.4 s is a hard seek, a smaller drift is closed by nudging the playback rate for a moment. */
-const VID = { id: '', alt: false, timer: 0 };
+const VID = { id: '', alt: false, timer: 0, lastSeekAt: 0 };
 const vidWanted = () => !!(!NATIVE && S.settings.npVideo && R.cur && R.cur.ytId && !R.cur.localId && npIsOpen());
 let vidMsgT = 0;
 const vidMsg = t => {
@@ -4413,15 +4594,20 @@ const vidMsg = t => {
   m.textContent = t || ''; m.style.display = t ? '' : 'none';
   if (t) vidMsgT = setTimeout(() => vidMsg(''), 8000);   // a notice, not a fixture
 };
-function vidStop() {
+function vidStop(quick = false) {
   clearInterval(VID.timer); VID.timer = 0;
-  const v = $('#np-vid'); VID.id = '';
+  const v = $('#np-vid'); VID.id = ''; VID.lastSeekAt = 0;
   $('#np').classList.remove('video-ready');
   if (!v) return;
   v.onerror = null; v.onloadeddata = null;
   vidMsg('');
-  try { v.pause(); v.removeAttribute('src'); v.load(); } catch {}
+  // Calling load() during pagehide starts a synchronous GStreamer teardown while the web process is
+  // already losing its UI connection — exactly the state that trips WebKit's watchdog. Skip it there.
+  try { v.pause(); v.removeAttribute('src'); if (!quick) v.load(); } catch {}
 }
+/* Closing a GStreamer pipeline while events are in flight is what wedges WebKit's watchdog on exit.
+   Stop it as early as possible on navigation/close, before the webview tears itself down. */
+addEventListener('pagehide', () => { try { vidStop(true); } catch {} });
 /* What the webview can decode decides which stream to ask for. WebKitGTK without GStreamer's libav cannot play
    H.264 but usually plays WebM, so asking for H.264 first only wastes a round trip (and on some systems fails slowly). */
 function vidSupport(v) {
@@ -4430,7 +4616,7 @@ function vidSupport(v) {
 }
 function vidLoad(id, alt = false) {
   const v = $('#np-vid'); if (!v) return;
-  VID.id = id; VID.alt = alt; v.muted = true;
+  VID.id = id; VID.alt = alt; VID.lastSeekAt = 0; v.muted = true;
   $('#np').classList.remove('video-ready');
   const sup = vidSupport(v), anyCodec = !!(sup.h264 || sup.vp9 || sup.vp8);
   if (!alt && anyCodec && !sup.h264 && (sup.vp9 || sup.vp8)) return vidLoad(id, true);
@@ -4458,9 +4644,18 @@ function vidClock() {
     if (!VID.id || v.readyState < 2) return;
     const base = +audio.playbackRate || 1, a = audio.currentTime || 0, d = a - v.currentTime;
     const live = R.playing && !audio.paused && !document.hidden;
-    if (Math.abs(d) > 0.4) { try { v.currentTime = a; } catch {} v.playbackRate = base; }
-    else if (live && Math.abs(d) > 0.08) v.playbackRate = base * (1 + Math.max(-0.05, Math.min(0.05, d * 0.1)));
-    else if (v.playbackRate !== base) v.playbackRate = base;
+    const now = Date.now();
+    if (WEBKIT_MEDIA) {
+      // GStreamer queues seek and rate events; a stream of them is what leaves the web process busy
+      // when the UI connection closes. Only correct a real drift, at most once every two seconds.
+      if (Math.abs(d) > 1.5 && now - VID.lastSeekAt > 2000) {
+        try { v.currentTime = a; VID.lastSeekAt = now; } catch {}
+      }
+    } else {
+      if (Math.abs(d) > 0.4) { try { v.currentTime = a; } catch {} v.playbackRate = base; }
+      else if (live && Math.abs(d) > 0.08) v.playbackRate = base * (1 + Math.max(-0.05, Math.min(0.05, d * 0.1)));
+      else if (v.playbackRate !== base) v.playbackRate = base;
+    }
     if (live) { if (v.paused) v.play().catch(() => {}); } else if (!v.paused) v.pause();
   };
   tick(); VID.timer = setInterval(tick, 400);
@@ -4469,14 +4664,23 @@ function vidSync() {
   const np = $('#np'), box = $('#np-video'); if (!np || !box) return;
   const can = !!(R.cur && R.cur.ytId && !R.cur.localId), want = vidWanted();
   const b = $('#b-video');
-  if (b) { b.style.display = !NATIVE && (can || !R.cur) ? '' : 'none'; b.classList.toggle('solid', !!S.settings.npVideo); b.textContent = S.settings.npVideo ? 'Hide video' : 'Video'; }
+  if (b) {
+    b.style.display = !NATIVE && (can || !R.cur) ? '' : 'none';
+    b.classList.toggle('solid', !!S.settings.npVideo);
+    b.textContent = S.settings.npVideo ? 'Hide video' : 'Video';
+  }
   np.classList.toggle('video-on', want);
   np.classList.toggle('video-big', want && !!S.settings.npVideoBig);
   if (!want) { if (VID.id) vidStop(); return; }
   if (VID.id !== R.cur.ytId) vidLoad(R.cur.ytId);
   else vidClock();
 }
-document.addEventListener('visibilitychange', () => { if (VID.id) vidClock(); });
+document.addEventListener('visibilitychange', () => {
+  if (!VID.id) return;
+  const v = $('#np-vid');
+  if (document.hidden) { try { if (v && !v.paused) v.pause(); } catch {} }
+  else vidClock();
+});
 
 /* ═════════ Theatre mode: clock, queue panel, 3D tilt, auto-hide ═════════
    The layout lives in CSS (a grid that always fills the window). This part only feeds it: the time, the songs coming
@@ -4660,7 +4864,7 @@ function plModal(id, addTrack) {
 }
 function coverPreview(c, name) {
   const tone = TONE_IDS.has(c.tone) ? ` tone-${c.tone}` : '';
-  return `<div class="cover cs-cover${tone}" id="pm-cover" title="Click or drop an image">${coverContent({ name, cover: c })}${c.url ? `<img src="${esc(artSrc(c.url))}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
+  return `<div class="cover cs-cover${tone}" id="pm-cover" title="Click or drop an image">${coverContent({ name, cover: c })}${c.url ? `<img ${artImgAttrs(c.url)} alt="" onerror="wlArtErr(this)">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
 }
 function drawPlModal() {
   const c = M.cover || (M.cover = defaultCover()), tab = M.tab || 'logo';
@@ -4804,7 +5008,7 @@ function drawImportPreview() {
   const diff = importDiff(), dur = d.tracks.reduce((n, t) => n + (+t.duration || 0), 0);
   const kind = d.kind === 'track' ? 'Song' : d.kind === 'liked' ? 'Liked songs' : IMPORT.existing ? 'Update playlist' : d.kind === 'album' ? 'Import album' : 'Import playlist';
   const tone = TONE_IDS.has(c.tone) ? ` tone-${c.tone}` : '';
-  const coverHtml = `<div class="cover cs-cover${tone}" id="imp-cover">${coverContent({ name: IMPORT.name, cover: c })}${c.url ? `<img src="${esc(artSrc(c.url))}" alt="" onerror="this.remove()">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
+  const coverHtml = `<div class="cover cs-cover${tone}" id="imp-cover">${coverContent({ name: IMPORT.name, cover: c })}${c.url ? `<img ${artImgAttrs(c.url)} alt="" onerror="wlArtErr(this)">` : ''}<span class="edit">${I.image}<br>Click or drop</span></div>`;
   const detail = d.kind === 'liked'
     ? `<b>${plural(diff.add, 'new liked song')}</b><span>${diff.kept ? `${diff.kept} already in your library will be kept.` : 'Added to the top of your Liked Songs.'}</span>`
     : IMPORT.existing
@@ -5961,6 +6165,7 @@ new MutationObserver(() => { hideOffSettings(); if ($('#upd-box') && !R.upd) upd
 
 (async function boot() {
   $$('[data-ic]').forEach(e => e.innerHTML = I[e.dataset.ic]); buildDm();
+  startArtHydrator();
   try {
     const st = await api('/api/state');
     if (st) {

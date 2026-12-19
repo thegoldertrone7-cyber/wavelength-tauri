@@ -16,8 +16,10 @@ optdepends=('xdg-desktop-portal: file pickers and Wayland integration'
             'pipewire-alsa: audio output through PipeWire'
             'pipewire-pulse: audio output for PulseAudio apps')
 options=('!lto')
-source=('wavelength.desktop')
-sha256sums=('SKIP')
+source=('wavelength.desktop'
+        'wavelength.sh')
+sha256sums=('SKIP'
+            'SKIP')
 
 _root() { cd "$startdir/../.." && pwd; }
 
@@ -36,7 +38,8 @@ build() {
 
 package() {
   local root; root="$(_root)"
-  install -Dm755 "$root/src-tauri/target/release/wavelength" "$pkgdir/usr/bin/wavelength"
+  install -Dm755 "$root/src-tauri/target/release/wavelength" "$pkgdir/usr/lib/Wavelength/wavelength"
+  install -Dm755 "$srcdir/wavelength.sh" "$pkgdir/usr/bin/wavelength"
   install -d "$pkgdir/usr/lib/Wavelength"
   cp -a "$root/public" "$pkgdir/usr/lib/Wavelength/public"
   install -Dm644 "$srcdir/wavelength.desktop" "$pkgdir/usr/share/applications/app.wavelength.music.desktop"
